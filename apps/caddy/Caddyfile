@@ -73,6 +73,11 @@
     
     @prowlarr host prowlarr.{env.DOMAIN}
     handle @prowlarr {
+        @prowlarr_api expression `{http.request.header.X-Api-Key} != "" || {http.request.uri.query.apikey} != ""`
+        handle @prowlarr_api {
+            reverse_proxy prowlarr:9696
+        }
+
         handle {
             import tinyauth
             reverse_proxy prowlarr:9696
