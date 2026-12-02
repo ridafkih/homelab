@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-  echo "usage: compose-lint.sh [--env-file FILE]... [--secret-env TEMPLATE]... FILE..." >&2
+  echo "usage: compose-lint.sh [--env-file FILE]... [--secret-env TEMPLATE]... [--release-env FILE]... FILE..." >&2
   exit 2
 }
 
@@ -24,6 +24,8 @@ trap 'rm -rf "$scratch"' EXIT INT TERM
 
 allowed="$scratch/allowed.tsv"
 printf 'HOMELAB_DATA_DIR\t\nHOMELAB_SECRETS_DIR\t\n' > "$allowed"
+release="$scratch/release.tsv"
+: > "$release"
 
 env_pairs() {
   sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}$/\1	\2/p" "$1"
@@ -39,6 +41,12 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || usage
       [ -f "$2" ] || die "env file not found: $2"
       env_pairs "$2" >> "$allowed"
+      shift 2
+      ;;
+    --release-env)
+      [ $# -ge 2 ] || usage
+      [ -f "$2" ] || die "release env file not found: $2"
+      env_pairs "$2" | tee -a "$allowed" >> "$release"
       shift 2
       ;;
     --secret-env)
@@ -84,7 +92,12 @@ if [ -f "$root/compose.yaml" ]; then
   include_list "$root/compose.yaml" | while read -r entry; do absolute "$root/$entry"; done > "$included"
 fi
 
-allowed_json=$(jq -Rn '[inputs | split("\t") | {key: .[0], value: (.[1] // "")}] | from_entries' < "$allowed")
+pairs_json() {
+  jq -Rn '[inputs | split("\t") | {key: .[0], value: (.[1] // "")}] | from_entries' < "$1"
+}
+
+allowed_json=$(pairs_json "$allowed")
+release_json=$(pairs_json "$release")
 secrets_json=$(awk -F '\t' '{ if ($2 != "-") print $2; n = split($3, p, "/"); print p[n] }' "$keys" | jq -Rn '[inputs | {key: ., value: true}] | from_entries')
 templates_json=$(awk -F '\t' '$1 != "-" { print $1 }' "$keys" | jq -Rn '[inputs | {key: ., value: true}] | from_entries')
 
@@ -106,24 +119,36 @@ def volume_ok($s; $named):
   elif $s | test("^[A-Za-z0-9][A-Za-z0-9_.-]*$") then ($named | any(. == $s))
   else false end;
 def env_path: if type == "object" then .path else . end;
+def pinned: test("^[^$@]+:[^@$]+@sha256:[0-9a-f]{64}$");
+def release_key: (capture("^\\$\\{(?<name>[A-Za-z_][A-Za-z0-9_]*):\\?\\}$") | .name) // null;
+def whole_release_image($p; $name): $p == ["services", $p[1], "image"] and getpath($p) == "${\($name):?}";
+def image_rule($svc):
+  (.image | release_key) as $key
+  | if $key == null then
+      if .image | pinned then empty else report($svc; "c-unpinned"; "\(.image) is not pinned as tag@sha256") end
+    elif ($release | has($key) | not) then report($svc; "c-unpinned"; "\(.image) needs \($key) from --release-env, and it is missing")
+    elif $release[$key] | pinned then empty
+    else report($svc; "c-unpinned"; "\(.image): \($key) is unpinned in --release-env as \($release[$key])") end;
 
 (.volumes // {} | keys) as $named
-| [paths(type == "string") as $p | {svc: service_of($p), value: getpath($p)}]
-| map(.svc as $svc | .value | interpolations[] | . as $raw | parse | . + {svc: $svc, raw: $raw})
+| [paths(type == "string") as $p | {svc: service_of($p), path: $p, value: getpath($p)}]
+| map(.svc as $svc | .path as $path | .value | interpolations[] | . as $raw | parse | . + {svc: $svc, raw: $raw, path: $path})
 | (map(
     if .name == null or (.op | required_op | not) then report(.svc; "a-fallback"; "\(.raw) must be ${NAME:?} or ${NAME?}")
     else empty end)
   + map(select(.name != null) | .name as $name |
     if $allowed | has($name) then empty
     elif $secrets | has($name) then report(.svc; "b-secret"; "\(.raw) interpolates the secret key \(.name); read it from an env_file")
-    else report(.svc; "b-unlisted"; "\(.raw) interpolates \(.name), which is not in a passed --env-file") end))
+    else report(.svc; "b-unlisted"; "\(.raw) interpolates \(.name), which is not in a passed --env-file") end)
+  + map(select(.name != null and ($release[.name] // "" | pinned)) | . as $use |
+    if $root | whole_release_image($use.path; $use.name) then empty
+    else report(.svc; "b-release-digest"; "\(.raw) carries the release image \(.name); use it only as a whole image: ${\(.name):?}") end))
 | .[]
 ,
 ($root.services // {} | to_entries[] | .key as $svc | .value |
   (if .build != null then report($svc; "c-build"; "build is not allowed; pin a published image")
    elif .image == null then report($svc; "c-no-image"; "service has no image")
-   elif (.image | test("^[^$@]+:[^@$]+@sha256:[0-9a-f]{64}$") | not) then report($svc; "c-unpinned"; "\(.image) is not pinned as tag@sha256")
-   else empty end),
+   else image_rule($svc) end),
   ((.volumes // [])[] | select(.source != null) | .source as $s |
     if volume_ok($s; $named) then empty
     elif ($s | test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")) then report($svc; "d-undeclared"; "named volume \($s) is not declared in this file")
@@ -157,7 +182,7 @@ for file in "$@"; do
     die "cannot render $file"
   }
 
-  jq -r --arg file "$file" --argjson allowed "$allowed_json" --argjson secrets "$secrets_json" --argjson templates "$templates_json" \
+  jq -r --arg file "$file" --argjson allowed "$allowed_json" --argjson release "$release_json" --argjson secrets "$secrets_json" --argjson templates "$templates_json" \
     '. as $root | '"$rules" "$render" >> "$violations" || die "cannot apply the rules to $file"
 
   sets_name=false
