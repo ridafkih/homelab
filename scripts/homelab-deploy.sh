@@ -90,14 +90,14 @@ ping_check() {
   local suffix=$1 url
   url=$(tr -d '[:space:]' < "$ping_url_file")
   if [ -z "$url" ]; then
-    log "no ping URL in $ping_url_file yet; skipping the ${suffix:-success} ping"
+    log "no ping URL in $ping_url_file yet; skipping the deploy check ping"
     return 0
   fi
   curl -fsS -m 10 --retry 3 -o /dev/null "$url$suffix" || log "ping to the deploy check failed"
 }
 
 git_remote() {
-  GIT_SSH_COMMAND="ssh -i $(printf '%q' "$deploy_key") -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null" \
+  GIT_SSH_COMMAND="ssh -i $(printf '%q' "$deploy_key") -o User=git -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null" \
     GIT_TERMINAL_PROMPT=0 git "$@"
 }
 
