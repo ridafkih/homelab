@@ -11,7 +11,29 @@ let
       map (line: builtins.head (lib.splitString "\t" line)) (lib.splitString "\n" (builtins.readFile ../secrets/keys.tsv))
     )
   );
-  homelabTemplates = builtins.filter (name: name != "openseo.env") templateNames;
+  ownTemplates = app: builtins.filter (name: name == "${app}.env" || lib.hasPrefix "${app}-" name) templateNames;
+  hostTemplates = [ "homelab-deploy.env" "app-backups.env" "app-uptime.env" ];
+  homelabTemplates = lib.subtractLists (hostTemplates ++ lib.concatMap ownTemplates [ "openseo" "voke" "coop" ]) templateNames;
+
+  appProject = app: {
+    directory = "${checkout}/apps/${app}";
+    envFiles = [ "${checkout}/apps/${app}/${app}.env" ] ++ map (template: secrets.templates.${template}) (ownTemplates app);
+    templates = ownTemplates app;
+    mounts = [ ];
+    dataMount = "/var/lib/${app}";
+    releaseEnv = "/var/lib/homelab-deploy/${app}/release.env";
+  };
+
+  waitForAddress = template: key: pkgs.writeShellScript "wait-for-${lib.toLower key}" ''
+    address=$(${pkgs.gnused}/bin/sed -n "s/^${key}='\(.*\)'$/\1/p" ${secrets.templates.${template}})
+    [ -n "$address" ] || { echo "${key} is empty in ${template}" >&2; exit 1; }
+    for _ in $(${pkgs.coreutils}/bin/seq 120); do
+      ${pkgs.iproute2}/bin/ip -o addr show | ${pkgs.gnugrep}/bin/grep -qF " $address/" && exit 0
+      sleep 1
+    done
+    echo "${key} $address never appeared on an interface" >&2
+    exit 1
+  '';
 
   projects = {
     homelab = {
@@ -32,15 +54,22 @@ let
       templates = [ ];
       mounts = [ "/data/windows" ];
     };
+    voke = appProject "voke";
+    coop = appProject "coop" // {
+      awaits = { unit = "tailscaled.service"; template = "coop.env"; key = "COOP_SSH_GATEWAY_BIND_ADDRESS"; };
+    };
   };
 
   unitOf = name: "${name}-compose.service";
+
+  envFilesOf = project: project.envFiles ++ lib.optional (project ? releaseEnv) project.releaseEnv;
+  sharesData = project: !(project ? dataMount);
 
   composeCommand = name: project: verb:
     lib.escapeShellArgs (
       [ "${docker}/bin/docker" "compose" "-p" name "--project-directory" project.directory "-f" "${project.directory}/compose.yaml" ]
       ++ lib.concatMap (file: [ "-f" "${file}" ]) (cfg.extraFiles.${name} or [ ])
-      ++ lib.concatMap (file: [ "--env-file" file ]) project.envFiles
+      ++ lib.concatMap (file: [ "--env-file" file ]) (envFilesOf project)
       ++ verb
     );
 
@@ -48,10 +77,10 @@ let
 
   mkComposeUnit = name: project: {
     description = "Docker Compose project ${name}";
-    wantedBy = [ "multi-user.target" "data.mount" ];
-    after = [ "docker.service" "network-online.target" ];
+    wantedBy = [ "multi-user.target" ] ++ lib.optional (sharesData project) "data.mount";
+    after = [ "docker.service" "network-online.target" ] ++ lib.optional (project ? awaits) project.awaits.unit;
     requires = [ "docker.service" ];
-    wants = [ "network-online.target" ];
+    wants = [ "network-online.target" ] ++ lib.optional (project ? awaits) project.awaits.unit;
     path = [ docker ];
     environment = {
       HOMELAB_DATA_DIR = config.homelab.dataDir;
@@ -59,10 +88,17 @@ let
     };
     reloadTriggers = cfg.extraFiles.${name} or [ ];
     unitConfig = {
-      RequiresMountsFor = [ "/data" checkout ] ++ project.mounts;
-      AssertPathExists = lib.unique (project.envFiles ++ map (template: secrets.templates.${template}) project.templates);
+      RequiresMountsFor = lib.optional (sharesData project) "/data" ++ [ checkout ] ++ project.mounts
+        ++ lib.optional (project ? dataMount) project.dataMount;
+      AssertPathExists = lib.unique (envFilesOf project ++ map (template: secrets.templates.${template}) project.templates);
+    } // lib.optionalAttrs (project ? dataMount) {
+      AssertPathIsMountPoint = project.dataMount;
+    } // lib.optionalAttrs (project ? releaseEnv) {
+      ConditionPathExists = project.releaseEnv;
     };
-    serviceConfig = {
+    serviceConfig = lib.optionalAttrs (project ? awaits) {
+      ExecStartPre = waitForAddress project.awaits.template project.awaits.key;
+    } // {
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = composeCommand name project (upVerb name);
