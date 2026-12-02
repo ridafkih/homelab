@@ -10,6 +10,7 @@ let
     "readme-restore.sh"
   ];
   outsideTheSandbox = [
+    "app-backups.sh"
     "ci-workflow-lint.sh"
     "secrets-age-keys.sh"
     "secrets-repo.sh"

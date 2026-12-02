@@ -53,6 +53,7 @@ let
     /mnt/disk1/seafile/seafile/logs
     /mnt/disk2/seafile/seafile/logs
     /root/.cache
+    /srv/coop/releases/install/.partial-*
   '';
 
   archFiles = [
@@ -113,7 +114,7 @@ let
     && builtins.readFile ../modules/backup-excludes.txt == expectedExcludes;
 
   unitSettled = name:
-    includesAll [ "/mnt/disk1" "/mnt/disk2" ] (listOf ((service name).unitConfig.RequiresMountsFor or [ ]))
+    includesAll [ "/mnt/disk1" "/mnt/disk2" "/var/lib/voke" "/var/lib/coop" ] (listOf ((service name).unitConfig.RequiresMountsFor or [ ]))
     && builtins.elem "docker.service" ((service name).after or [ ])
     && builtins.elem "docker.service" ((service name).requires or [ ])
     && ((service name).serviceConfig.Nice or null) == 10
@@ -145,8 +146,8 @@ let
     exactlyTwoJobs = sorted (lib.attrNames jobs) == [ "disk1" "disk2" ];
     disk1WritesToDisk2 = (job "disk1").repository == disk1Repo;
     disk2WritesToDisk1 = (job "disk2").repository == disk2Repo;
-    disk1Paths = sorted (job "disk1").paths == sorted (systemPaths ++ [ "/mnt/disk1/seafile" ]);
-    disk2Paths = sorted (job "disk2").paths == sorted (systemPaths ++ [ "/mnt/disk2/seafile" ]);
+    disk1Paths = sorted (job "disk1").paths == sorted (systemPaths ++ [ "/mnt/disk1/seafile" "/srv/coop/releases" ]);
+    disk2Paths = sorted (job "disk2").paths == sorted (systemPaths ++ [ "/mnt/disk2/seafile" "/srv/coop/releases" ]);
     noDataInPaths = !(lib.any (path: path == "/data" || lib.hasPrefix "/data/" path) ((job "disk1").paths ++ (job "disk2").paths));
     noDynamicPaths = (job "disk1").dynamicFilesFrom == null && (job "disk2").dynamicFilesFrom == null;
     disk1Settings = sharedJobSettings "disk1";
