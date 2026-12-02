@@ -459,8 +459,12 @@ until_ok() {
 snapshot_before=$(started_at)
 check_match "homelab and openseo containers are running before the rehearsal" "$snapshot_before" 'Z'
 
-tunnel_host() { rehearsal logs "$1" 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | head -1 | sed 's|https://||'; }
-rehearsal up -d --no-deps whoami $tunnels > /dev/null
+tunnel_host() { rehearsal logs "$1" 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -1 | sed 's|https://||'; }
+rehearsal up -d --no-deps whoami > /dev/null
+for service in $tunnels; do
+  rehearsal up -d --no-deps "$service" > /dev/null
+  sleep 12
+done
 hosts=()
 for service in qt-api qt-auth qt-app qt-mcp qt-errors qt-whoami; do
   host=
@@ -549,7 +553,8 @@ challenge_id=$(jq -r '.challengeId' "$scratch/challenge.json" 2>/dev/null)
 challenge=$(jq -r '.challenge' "$scratch/challenge.json" 2>/dev/null)
 nonce=$(printf '%s.%s' "$challenge" "$public_key" | sha256sum | cut -c1-64)
 issuer=$(container_env server AUTH_FAKE_APPLE_ISSUER)
-in_network -sS -X POST -H 'content-type: application/json' \
+in_server_netns() { docker run --rm --network "container:$(container_of server)" "$curl_image" "$@"; }
+in_server_netns -sS -X POST -H 'content-type: application/json' \
   --data "$(jq -cn --arg sub "rehearsal-$(hex 8)" --arg nonce "$nonce" '{sub: $sub, aud: "co.voke.app", nonce: $nonce}')" \
   "$issuer/issue" > "$scratch/identity.json" 2>/dev/null || true
 signature=$(printf 'voke-device-enroll/v1\n%s\n%s\n%s' "$challenge_id" "$challenge" "$public_key" | openssl dgst -sha256 -sign "$device_key" | der_to_raw | b64url)
@@ -584,7 +589,7 @@ check "glitchtip accepts an event through caddy" \
   "$(http_until 200 "$scratch/envelope.json" -X POST -H 'content-type: application/x-sentry-envelope' \
     -H "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=$server_public, sentry_client=voke-rehearsal/1.0" \
     --data-binary "$envelope" "https://$errors_host/api/2/envelope/")" 200
-stored() { [ "$(glitchtip_shell "from apps.issue_events.models import IssueEvent; print(IssueEvent.objects.filter(id='$event_id', issue__project_id=2).exists())")" = True ]; }
+stored() { [ "$(glitchtip_shell "from apps.issue_events.models import IssueEvent; print(IssueEvent.objects.filter(event_id='$event_id', issue__project_id=2).exists())")" = True ]; }
 if until_ok 120 stored; then pass; else fail "the event never landed under project 2"; fi
 project_line() {
   glitchtip_shell "from apps.projects.models import Project, ProjectKey; p = Project.objects.get(id=$1); print(p.organization.slug, p.slug, ' '.join(sorted(k.public_key.hex for k in ProjectKey.objects.filter(project_id=$1))))"
