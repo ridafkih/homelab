@@ -1,6 +1,7 @@
 { pkgs, self, lib }:
 let
   suites = [
+    "app-deploy.sh"
     "ci-workflow.sh"
     "compose-lint.sh"
     "exposure.sh"
@@ -35,12 +36,14 @@ pkgs.runCommand "shell-suites"
       pkgs.gnused
       pkgs.gnutar
       pkgs.jq
+      pkgs.util-linux
     ];
   }
   ''
     export HOME=$TMPDIR
     cp -R ${self} work
     chmod -R u+w work
+    patchShebangs work/scripts
     cd work
     git init -q
     git add -A -f
