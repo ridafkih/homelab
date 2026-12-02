@@ -20,6 +20,11 @@ let
   renderTemplate = name:
     lib.concatMapStrings renderLine (builtins.filter (row: row.template == name) templateRows);
 
+  vokeLeafSecrets = [
+    "voke/ROLES_ANYWHERE_LEAF_CERTIFICATE"
+    "voke/ROLES_ANYWHERE_LEAF_KEY"
+  ];
+
   forbidden = name: builtins.match ".*(HF_TOKEN|OLLAMA|PIHOLE).*" name != null;
   forbiddenSecrets = builtins.filter forbidden (builtins.attrNames config.sops.secrets);
   templatesOutsideEnvDir =
@@ -57,7 +62,11 @@ in
         sshKeyPaths = [ ];
       };
       gnupg.sshKeyPaths = [ ];
-      secrets = lib.genAttrs secretNames (_: { });
+      secrets = lib.genAttrs secretNames (_: { }) // lib.genAttrs vokeLeafSecrets (_: {
+        uid = 65532;
+        gid = 65532;
+        mode = "0400";
+      });
       templates = lib.genAttrs templateNames (name: {
         content = renderTemplate name;
         mode = "0400";
