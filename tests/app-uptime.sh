@@ -42,8 +42,8 @@ mkdir -p "$shims"
 export CURL_ARGV_LOG=$scratch/curl-argv.log
 export REAL_CURL=$real_curl
 : > "$CURL_ARGV_LOG"
-cat > "$shims/curl" <<'SHIM'
-#!/usr/bin/env bash
+printf '#!%s\n' "$(command -v bash)" > "$shims/curl"
+cat >> "$shims/curl" <<'SHIM'
 printf '%s\n' "$*" >> "$CURL_ARGV_LOG"
 exec "$REAL_CURL" "$@"
 SHIM
