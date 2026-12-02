@@ -38,7 +38,7 @@ else
   mode=live
 fi
 
-for tool in docker docker-compose jq openssl xxd curl sha256sum base64 timeout awk sed grep; do
+for tool in docker docker-compose jq openssl xxd curl sha256sum base64 timeout awk sed grep nix sudo unshare; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool" >&2; exit 2; }
 done
 
@@ -84,8 +84,13 @@ else
   scratch=$(mktemp -d -t compose-voke.XXXXXX)
 fi
 secrets=$scratch/secrets
-mkdir -p "$secrets"
+voke_mount=$scratch/voke-mount
+mkdir -p "$secrets" "$voke_mount"
 chmod 0700 "$scratch" "$secrets"
+remove_scratch() {
+  sudo -n rm -rf "$voke_mount"
+  rm -rf "$scratch"
+}
 
 hex() { openssl rand -hex "$1"; }
 flat_pem() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
@@ -372,6 +377,59 @@ for route in api.voke.co=http://server:8080 auth.voke.co=http://server:8080 mcp.
   check "ingress rule for $host" "$got" "$want"
 done
 
+host_config="$repo#nixosConfigurations.homelab.config"
+if unit=$(nix build --no-link --print-out-paths "$host_config.systemd.units.\"voke-compose.service\".unit" 2> "$scratch/unit.err"); then
+  pass
+  sed -n 's/^ExecStartPre=[-+!@:]*//p' "$unit/voke-compose.service" > "$scratch/prepare.lines"
+  while read -r -a prepare_command; do
+    if sudo -n unshare --mount --propagation private sh -c 'mount --bind "$0" /var/lib/voke && exec "$@"' "$voke_mount" "${prepare_command[@]}" < /dev/null > "$scratch/prepare.out" 2>&1; then
+      pass
+    else
+      fail "voke-compose ExecStartPre ${prepare_command[0]} fails on an empty voke mount"
+      sed 's/^/    | /' "$scratch/prepare.out"
+    fi
+  done < "$scratch/prepare.lines"
+  for source in $(q '[.services[] | .volumes // [] | .[] | select(.type == "bind") | .source | select(startswith("/var/lib/voke/"))] | unique[]'); do
+    if sudo -n test -d "$voke_mount/${source#/var/lib/voke/}"; then
+      pass
+    else
+      fail "voke-compose leaves $source missing on a fresh voke mount, so the first start fails at container create"
+    fi
+  done
+else
+  fail "the voke-compose unit does not build"
+  sed 's/^/    | /' "$scratch/unit.err"
+fi
+
+secret_access() {
+  nix eval --json "$host_config" --apply "c: let s = c.sops.secrets.\"$1\"; in { inherit (s) mode uid path; ownerUid = if s.owner == null then null else c.users.users.\${s.owner}.uid; }" 2> "$scratch/secret.err"
+}
+readable_by() {
+  printf '%s' "$1" | jq -e --argjson reader "$2" '
+    (.mode | ltrimstr("0") | explode | map(. - 48)) as $digits
+    | (if .ownerUid == null then .uid else .ownerUid end) as $owner
+    | (($owner == $reader) and ((($digits[-3] // 0) / 4 | floor) % 2 == 1)) or ((($digits[-1] // 0) / 4 | floor) % 2 == 1)' > /dev/null
+}
+for service in $aws_services; do
+  user=$(q --arg s "$service" '.services[$s].user // "65532"')
+  reader=${user%%:*}
+  check_match "$service runs as a numeric uid" "$reader" '^[0-9]+$'
+  for source in $(q --arg s "$service" '[.services[$s].volumes // [] | .[] | select(.type == "bind" and (.target | startswith("/run/voke/roles-anywhere/"))) | .source] | unique[]'); do
+    name=${source#/run/secrets/}
+    if access=$(secret_access "$name"); then
+      check "sops renders $name at the path $service binds" "$(printf '%s' "$access" | jq -r .path)" "$source"
+      if readable_by "$access" "$reader"; then
+        pass
+      else
+        fail "$service runs as uid $reader but sops renders $name as $access, so aws_signing_helper cannot read it"
+      fi
+    else
+      fail "no sops secret $name backs the $service bind $source"
+      sed 's/^/    | /' "$scratch/secret.err"
+    fi
+  done
+done
+
 r() { jq -r "$@" "$scratch/rehearsal.json"; }
 if rehearsal --profile '*' config --format json > "$scratch/rehearsal.json" 2> "$scratch/rehearsal.err"; then
   pass
@@ -405,7 +463,7 @@ else
 fi
 
 if [ "$mode" = static ]; then
-  rm -rf "$scratch"
+  remove_scratch
   finish
 fi
 
@@ -443,7 +501,7 @@ rehearsal_images_to_prune() {
 teardown() {
   rehearsal down -v --remove-orphans --timeout 30 > /dev/null 2>&1 || true
   rehearsal_images_to_prune | while read -r image; do docker image rm "$image" > /dev/null 2>&1 || true; done
-  rm -rf "$scratch"
+  remove_scratch
 }
 trap teardown EXIT INT TERM
 
@@ -459,21 +517,31 @@ until_ok() {
 snapshot_before=$(started_at)
 check_match "homelab and openseo containers are running before the rehearsal" "$snapshot_before" 'Z'
 
-tunnel_host() { rehearsal logs "$1" 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -1 | sed 's|https://||'; }
+host_platform=$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}')
+for image in $(sed -n 's/^VOKE_[A-Z_]*_IMAGE=//p' "$release" "$rehearsal_images" | sort -u); do
+  check "$image is built for $host_platform" "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image" 2>/dev/null || printf missing)" "$host_platform"
+done
+
+tunnel_host() {
+  cid=$(container_of "$1")
+  docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$cid")" "$cid" 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -1 | sed 's|https://||'
+}
+has_tunnel_host() { [ -n "$(tunnel_host "$1")" ]; }
 rehearsal up -d --no-deps whoami > /dev/null
 for service in $tunnels; do
   rehearsal up -d --no-deps "$service" > /dev/null
-  sleep 12
+  sleep 20
 done
 hosts=()
 for service in qt-api qt-auth qt-app qt-mcp qt-errors qt-whoami; do
   host=
-  for attempt in 1 2 3; do
-    if until_ok 90 test -n "$(tunnel_host "$service")"; then
+  for attempt in 1 2 3 4 5; do
+    if until_ok 90 has_tunnel_host "$service"; then
       host=$(tunnel_host "$service")
       break
     fi
-    sleep $((attempt * 20))
+    [ "$attempt" -lt 5 ] || break
+    sleep $((attempt * 60))
     rehearsal restart "$service" > /dev/null
   done
   check_match "$service got a quick tunnel" "$host" '\.trycloudflare\.com$'
@@ -596,6 +664,24 @@ project_line() {
 }
 check_match "project 1 is voke/mobile with the shipped key" "$(project_line 1)" "^voke mobile( [0-9a-f]{32})* $mobile_public( |$)"
 check_match "project 2 is voke/server with the server key" "$(project_line 2)" "^voke server( [0-9a-f]{32})* $server_public( |$)"
+
+for service in $(q '[.services | to_entries[] | select([.value.volumes // [] | .[] | select(.type == "bind" and (.source | startswith("/var/lib/voke/")) and .read_only != true)] | length > 0) | .key] | join(" ")'); do
+  image=$(q --arg s "$service" '.services[$s].image')
+  user_args=()
+  user=$(q --arg s "$service" '.services[$s].user // ""')
+  [ -z "$user" ] || user_args=(--user "$user")
+  for bind in $(q --arg s "$service" '[.services[$s].volumes[] | select(.type == "bind" and (.source | startswith("/var/lib/voke/")) and .read_only != true) | "\(.source)=\(.target)"] | join(" ")'); do
+    source=${bind%%=*}
+    target=${bind#*=}
+    if docker run --rm --network none --entrypoint sh "${user_args[@]}" -v "$voke_mount/${source#/var/lib/voke/}:$target" "$image" \
+      -c 'touch "$0/.voke-probe" && rm "$0/.voke-probe"' "$target" > "$scratch/probe.out" 2>&1; then
+      pass
+    else
+      fail "$service cannot write $source as prepared by voke-compose"
+      sed 's/^/    | /' "$scratch/probe.out"
+    fi
+  done
+done
 
 check "the rehearsal publishes no host ports" "$(docker ps --filter "label=com.docker.compose.project=$rehearsal_project" --format '{{.Ports}}' | grep -c -- '->' || true)" 0
 rehearsal stop --timeout 30 > /dev/null 2>&1
