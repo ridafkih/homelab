@@ -1,0 +1,39 @@
+services:
+  postgres:
+    volumes: !override
+      - type: volume
+        source: postgres
+        target: /var/lib/postgresql
+  plane:
+    environment:
+      COOP_API_ORIGINS: ${COOP_REHEARSAL_ORIGIN:?},http://plane:4100
+      COOP_DASHBOARD_ORIGIN: ${COOP_REHEARSAL_ORIGIN:?}
+      COOP_INSTALL_ORIGIN: ${COOP_REHEARSAL_ORIGIN:?}
+      COOP_OPERATOR_PUBLIC_KEYS: ${COOP_REHEARSAL_OPERATOR_PUBLIC_KEYS:?}
+      COOP_GATEWAY_PUBLIC_KEYS: ${COOP_REHEARSAL_GATEWAY_PUBLIC_KEYS:?}
+      COOP_SSH_GATEWAY_HOST_KEY: ${COOP_REHEARSAL_GATEWAY_HOST_KEY:?}
+    volumes:
+      - type: bind
+        source: ${COOP_REHEARSAL_FIXTURES:?}/install
+        target: /app/install
+        read_only: true
+        bind: { create_host_path: false }
+  ssh-gateway:
+    ports: !override
+      - ${COOP_SSH_GATEWAY_BIND_ADDRESS:?}:12222:2222
+  cloudflared:
+    command: !override [tunnel, --no-autoupdate, --protocol, http2, --metrics, 0.0.0.0:20241, --url, http://plane:4100]
+    env_file: !reset []
+    volumes: !reset []
+secrets:
+  github-app:
+    file: ${COOP_REHEARSAL_FIXTURES:?}/github-app/app.json
+  gateway-host-key:
+    file: ${COOP_REHEARSAL_FIXTURES:?}/gateway/host_ed25519
+  gateway-service-key:
+    file: ${COOP_REHEARSAL_FIXTURES:?}/gateway/service_ed25519
+volumes:
+  postgres:
+networks:
+  coop:
+    name: coop-rehearsal_coop
