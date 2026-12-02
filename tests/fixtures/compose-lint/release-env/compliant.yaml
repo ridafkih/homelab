@@ -1,0 +1,24 @@
+name: fixture-release-env
+
+services:
+  server:
+    image: ${VOKE_SERVER_IMAGE:?}
+    environment:
+      RELEASE_SHA: ${RELEASE_SHA:?}
+  cli:
+    image: ${VOKE_CLI_IMAGE:?}
+    profiles: [run]
+  backup:
+    image: ${VOKE_BACKUP_IMAGE:?}
+    profiles: [run]
+  plane:
+    image: ${COOP_PLANE_IMAGE:?}
+  migrator:
+    image: ${COOP_MIGRATOR_IMAGE:?}
+    profiles: [ops]
+  ssh-gateway:
+    image: ${COOP_SSH_GATEWAY_IMAGE:?}
+  docs:
+    image: ${COOP_DOCS_IMAGE:?}
+  postgres:
+    image: docker.io/library/postgres:18.1-trixie@sha256:a5d0ce49aa801d475da48f8cb163c354ab95cab073cd3c138bd458fc8257fbf1

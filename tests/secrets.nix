@@ -66,10 +66,42 @@ let
     && (emptyOf oracle == emptyOf row || (builtins.elem (secretOf row) flippableToAllow && emptyOf row == "allow"));
   oracleRowPresent = oracle: builtins.any (rowsMatchOracle oracle) tableRows;
   isOracleIdentity = row: builtins.any (oracle: identityOf oracle == identityOf row) oracleRows;
+  appTemplates = [
+    "app-backups.env"
+    "app-uptime.env"
+    "coop-tunnel.env"
+    "coop.env"
+    "homelab-deploy.env"
+    "voke-glitchtip.env"
+    "voke-tunnel.env"
+    "voke.env"
+  ];
+  appSecretPrefixes = [ "voke/" "coop/" "homelab-deploy/" "app-backups/" "app-uptime/" ];
+  templatePrefix = {
+    "voke.env" = "voke/";
+    "voke-glitchtip.env" = "voke/";
+    "voke-tunnel.env" = "voke/";
+    "coop.env" = "coop/";
+    "coop-tunnel.env" = "coop/";
+    "homelab-deploy.env" = "homelab-deploy/";
+    "app-backups.env" = "app-backups/";
+    "app-uptime.env" = "app-uptime/";
+  };
+  isAppRow = row:
+    if templateOf row == "-" then builtins.any (prefix: lib.hasPrefix prefix (secretOf row)) appSecretPrefixes
+    else builtins.elem (templateOf row) appTemplates && lib.hasPrefix templatePrefix.${templateOf row} (secretOf row);
   isPermittedExtra = row:
-    templateOf row == "authentik.env"
-    && lib.hasPrefix "authentik/AUTHENTIK_" (secretOf row)
-    && builtins.match "[A-Z0-9_]+" (envKeyOf row) != null;
+    (templateOf row == "authentik.env"
+      && lib.hasPrefix "authentik/AUTHENTIK_" (secretOf row)
+      && builtins.match "[A-Z0-9_]+" (envKeyOf row) != null)
+    || isAppRow row;
+
+  rowFor = template: envKey:
+    lib.findFirst (row: templateOf row == template && envKeyOf row == envKey) null tableRows;
+  rowIs = empty: template: envKey: let row = rowFor template envKey; in row != null && emptyOf row == empty;
+  carriedFromSsm = [ "BETTER_AUTH_SECRET" "INVITE_TOKEN_PEPPER" "DIRECTORY_PEPPER" "MCP_REQUEST_STATE_KEY" "OPS_TOKEN" ];
+  appRows = builtins.filter isAppRow tableRows;
+  generatedPasswordRows = builtins.filter (row: builtins.match "(voke|coop)/.*POSTGRES.*PASSWORD" (secretOf row) != null) appRows;
   extraRows = builtins.filter (row: !(isOracleIdentity row)) tableRows;
 
   forbidden = text: builtins.match ".*(HF_TOKEN|OLLAMA|PIHOLE).*" text != null;
@@ -151,6 +183,18 @@ let
     tableHasEveryOracleRow = builtins.all oracleRowPresent oracleRows;
     tableExtrasOnlyAuthentik = builtins.all isPermittedExtra extraRows;
     tableHasNoForbiddenKeys = !(forbidden tableSource);
+    tableDeclaresAppTemplates = builtins.all (template: builtins.elem template templates) appTemplates;
+    appRowsUseTheirAppNamespace = builtins.all (row: !(builtins.elem (templateOf row) appTemplates) || isAppRow row) tableRows;
+    vokeCarriedSecretsWaitForCutover = builtins.all (rowIs "allow" "voke.env") carriedFromSsm;
+    vokeTunnelTokenWaitsForCutover = rowIs "allow" "voke-tunnel.env" "TUNNEL_TOKEN";
+    coopTunnelTokenWaitsForCutover = rowIs "allow" "coop-tunnel.env" "TUNNEL_TOKEN";
+    coopGatewayBindAddressIsSecret = rowFor "coop.env" "COOP_SSH_GATEWAY_BIND_ADDRESS" != null;
+    glitchtipSecretKeyGenerated = builtins.any (row: secretOf row == "voke/GLITCHTIP_SECRET_KEY" && emptyOf row == "deny") tableRows;
+    appPostgresPasswordsGenerated =
+      builtins.any (row: lib.hasPrefix "voke/" (secretOf row)) generatedPasswordRows
+      && builtins.any (row: lib.hasPrefix "coop/" (secretOf row)) generatedPasswordRows
+      && builtins.all (row: emptyOf row == "deny") generatedPasswordRows;
+    appRowsNeverHoldAgeRecipients = builtins.all (row: builtins.match ".*AGE_RECIPIENT.*" (envKeyOf row) == null) appRows;
     resticHasNoTemplate = builtins.all (row: secretOf row != "restic/RESTIC_PASSWORD" || templateOf row == "-") tableRows;
 
     keyFileIsHostPath = prodCfg.sops.age.keyFile == "/var/lib/sops-nix/key.txt";

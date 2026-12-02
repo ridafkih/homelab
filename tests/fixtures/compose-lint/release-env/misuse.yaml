@@ -1,0 +1,15 @@
+name: fixture-release-env-misuse
+
+services:
+  fallback:
+    image: ${VOKE_SERVER_IMAGE:-homelab/voke-server:3f9c1a7e5b2d4c6e8a0b1d3f5a7c9e1b3d5f7a9c@sha256:5f1e3c9a7b2d4e6f8a0c1b3d5e7f9a1c3b5d7e9f1a3c5b7d9e1f3a5c7b9d1e3f}
+  bare-required:
+    image: ${VOKE_SERVER_IMAGE?}
+  partial:
+    image: homelab/${VOKE_SERVER_IMAGE:?}
+  suffixed:
+    image: ${VOKE_SERVER_IMAGE:?}-debug
+  digest-in-environment:
+    image: docker.io/library/busybox:1.37.0@sha256:a5d0ce49aa801d475da48f8cb163c354ab95cab073cd3c138bd458fc8257fbf1
+    environment:
+      IMAGE: ${VOKE_SERVER_IMAGE:?}

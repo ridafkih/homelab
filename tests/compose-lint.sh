@@ -224,6 +224,44 @@ sed -e 's/case-net-one/case-net-two/' -e 's/  one:/  two:/' "$cases/net-one.yaml
 expect_lint "network declared once" 0 "" --env-file homelab.env "$cases/net-one.yaml"
 expect_lint "network declared twice across files" 1 "f" --env-file homelab.env "$cases/net-one.yaml" "$cases/net-two.yaml"
 
+release=$fixtures/release-env
+
+expect_lint "release-env pinned" 0 "" --env-file homelab.env --release-env "$release/pinned.env" "$release/compliant.yaml"
+check "release-env pinned prints nothing" "$lint_out" ""
+
+expect_lint "release-env flag absent" 1 "b c" --env-file homelab.env "$release/compliant.yaml"
+expect_flagged compliant.yaml c server cli backup plane migrator ssh-gateway docs
+
+expect_lint "release values passed as a plain env file" 1 "c" --env-file homelab.env --env-file "$release/pinned.env" "$release/compliant.yaml"
+expect_flagged compliant.yaml c server cli backup plane migrator ssh-gateway docs
+
+lint --env-file homelab.env --release-env "$release/missing-key.env" "$release/compliant.yaml"
+check "release-env missing key exit" "$lint_rc" "1"
+expect_flagged compliant.yaml c server plane migrator ssh-gateway docs
+for service in cli backup postgres; do
+  if flagged_for "$service" compliant.yaml c; then fail "release-env missing key: $service flagged although its key is pinned"; else pass; fi
+done
+if printf '%s\n' "$lint_out" | grep -Eq ": server: c[a-z-]*: .*VOKE_SERVER_IMAGE.*missing"; then pass; else fail "release-env missing key: rule c detail does not name VOKE_SERVER_IMAGE as missing"; fi
+
+lint --env-file homelab.env --release-env "$release/unpinned.env" "$release/compliant.yaml"
+check "release-env unpinned exit" "$lint_rc" "1"
+expect_flagged compliant.yaml c server cli backup
+for key in VOKE_SERVER_IMAGE VOKE_CLI_IMAGE VOKE_BACKUP_IMAGE; do
+  if printf '%s\n' "$lint_out" | grep -Eq ": c[a-z-]*: .*$key.*unpinned"; then pass; else fail "release-env unpinned: rule c detail does not name $key as unpinned"; fi
+done
+if printf '%s\n' "$lint_out" | grep -q 'RELEASE_SHA'; then fail "release-env unpinned: RELEASE_SHA was flagged"; else pass; fi
+
+lint --env-file homelab.env --release-env "$release/pinned.env" "$release/misuse.yaml"
+check "release-env misuse exit" "$lint_rc" "1"
+expect_flagged misuse.yaml a fallback
+expect_flagged misuse.yaml c fallback bare-required partial suffixed
+if printf '%s\n' "$lint_out" | grep -Eq "^[^:]*misuse.yaml: digest-in-environment: [a-f][a-z-]*: .*VOKE_SERVER_IMAGE"; then pass; else fail "release-env misuse: a digest release key outside image: is not flagged"; fi
+if flagged_for digest-in-environment misuse.yaml c; then fail "release-env misuse: digest-in-environment's literal pinned image was flagged under c"; else pass; fi
+
+expect_lint "release-env file missing" 2 "" --env-file homelab.env --release-env "$release/does-not-exist.env" "$release/compliant.yaml"
+if printf '%s\n' "$lint_out" | grep -q 'does-not-exist.env'; then pass; else fail "release-env file missing: the error does not name the missing file"; fi
+expect_lint "release-env without a file argument" 2 "" --env-file homelab.env --release-env
+
 expect_lint "missing file" 2 "" --env-file homelab.env "$cases/does-not-exist.yaml"
 expect_lint "no files" 2 "" --env-file homelab.env
 printf 'services:\n  broken: [\n' > "$cases/broken.yaml"
