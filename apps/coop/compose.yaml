@@ -1,0 +1,147 @@
+name: coop
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+x-service: &service
+  networks: [coop]
+  restart: unless-stopped
+  logging: *logging
+x-app: &app
+  <<: *service
+  user: "1000"
+  read_only: true
+  tmpfs: ["/run/coop:uid=1000,gid=1000,mode=0700"]
+services:
+  postgres:
+    <<: *service
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    command:
+      - postgres
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+    environment:
+      POSTGRES_DB: coop
+      POSTGRES_USER: coop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - type: bind
+        source: /var/lib/coop/postgres
+        target: /var/lib/postgresql
+        bind: { create_host_path: false }
+    stop_grace_period: 60s
+    healthcheck:
+      test: [CMD, pg_isready, -U, coop, -d, coop]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  plane:
+    <<: *app
+    image: ${COOP_PLANE_IMAGE:?}
+    entrypoint: [bun, /app/apps/control-plane/dist/server.js]
+    environment:
+      COOP_CONTROL_PLANE_HOSTNAME: 0.0.0.0
+      COOP_CONTROL_PLANE_PORT: "4100"
+      COOP_API_ORIGINS: ${COOP_ORIGIN:?},http://plane:4100
+      COOP_DASHBOARD_ORIGIN: ${COOP_ORIGIN:?}
+      COOP_INSTALL_ORIGIN: ${COOP_ORIGIN:?}
+      COOP_RELEASE_DIRECTORY: /app/install
+      COOP_WEB_ROOT: /app/web
+      COOP_OPERATOR_PUBLIC_KEYS: ${COOP_OPERATOR_PUBLIC_KEYS:?}
+      COOP_GATEWAY_PUBLIC_KEYS: ${COOP_GATEWAY_PUBLIC_KEYS:?}
+      COOP_WEBHOOK_HOSTNAME: 0.0.0.0
+      COOP_WEBHOOK_PORT: "4101"
+      COOP_WEBHOOK_ALLOWED_HOSTS: ${COOP_WEBHOOK_ALLOWED_HOSTS:?}
+      COOP_PLANE_SERVES_WEBHOOK: "true"
+      COOP_GITHUB_APP_FILE: /run/coop/github-app/app.json
+      COOP_GITHUB_REPOS: ${COOP_GITHUB_REPOS:?}
+      COOP_GITHUB_API_ORIGIN: https://api.github.com
+      COOP_GITHUB_RECONCILE_INTERVAL_SECONDS: "60"
+      COOP_SSH_GATEWAY: ${COOP_SSH_GATEWAY:?}
+      COOP_SSH_GATEWAY_HOST_KEY: ${COOP_SSH_GATEWAY_HOST_KEY:?}
+      COOP_DATABASE_URL: ${COOP_DATABASE_URL:?}
+    secrets:
+      - source: github-app
+        target: /run/coop/github-app/app.json
+    depends_on:
+      postgres: { condition: service_healthy }
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, bun, -e, "fetch('http://127.0.0.1:4100/v1/health').then((response) => process.exit(response.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+  ssh-gateway:
+    <<: *app
+    image: ${COOP_SSH_GATEWAY_IMAGE:?}
+    entrypoint: [/usr/local/bin/coop-ssh-gateway]
+    command:
+      - --listen
+      - 0.0.0.0:2222
+      - --control-plane
+      - http://plane:4100
+      - --host-key
+      - /run/coop/gateway/host_ed25519
+      - --service-key
+      - /run/coop/gateway/service_ed25519
+      - --control-plane-timeout
+      - ${COOP_SSH_GATEWAY_CONTROL_PLANE_TIMEOUT:?}
+    ports:
+      - ${COOP_SSH_GATEWAY_BIND_ADDRESS:?}:2222:2222
+    secrets:
+      - source: gateway-host-key
+        target: /run/coop/gateway/host_ed25519
+      - source: gateway-service-key
+        target: /run/coop/gateway/service_ed25519
+    depends_on:
+      plane: { condition: service_started }
+    stop_grace_period: 30s
+  docs:
+    <<: *service
+    image: ${COOP_DOCS_IMAGE:?}
+  cloudflared:
+    <<: *service
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    command: [tunnel, --no-autoupdate, --protocol, http2, --metrics, 0.0.0.0:20241, --config, /etc/cloudflared/config.yaml, run]
+    read_only: true
+    dns: [1.1.1.1, 1.0.0.1]
+    env_file:
+      - ${HOMELAB_SECRETS_DIR:?}/coop-tunnel.env
+    volumes:
+      - type: bind
+        source: ./cloudflared.yaml
+        target: /etc/cloudflared/config.yaml
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: [CMD, cloudflared, tunnel, --metrics, 127.0.0.1:20241, ready]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+  migrator:
+    <<: *app
+    image: ${COOP_MIGRATOR_IMAGE:?}
+    profiles: [ops]
+    restart: "no"
+    environment:
+      COOP_DATABASE_HOST: postgres
+      COOP_DATABASE_ADMIN_USER: coop
+      COOP_DATABASE_URL: ${COOP_DATABASE_URL:?}
+      COOP_DATABASE_ADMIN_PASSWORD: ${COOP_DATABASE_ADMIN_PASSWORD:?}
+    depends_on:
+      postgres: { condition: service_healthy }
+secrets:
+  github-app:
+    file: /run/secrets/coop/COOP_GITHUB_APP_JSON
+  gateway-host-key:
+    file: /run/secrets/coop/COOP_GATEWAY_HOST_KEY
+  gateway-service-key:
+    file: /run/secrets/coop/COOP_GATEWAY_SERVICE_KEY
+networks:
+  coop:
+    name: coop_coop
