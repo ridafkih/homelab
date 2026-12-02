@@ -4,7 +4,8 @@ shopt -s inherit_errexit
 umask 077
 
 readonly probe_image=curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
-readonly build_cache_cap=10gb
+readonly build_cache_cap=2gb
+readonly build_headroom_gb=4
 readonly health_attempts=30
 readonly health_interval=10
 readonly sha_pattern='^[0-9a-f]{40}$'
@@ -13,7 +14,7 @@ readonly config_keys='["app","cliCommands","cliService","composeArgv","deployKey
 readonly image_keys='["buildArgs","buildContexts","dockerfile","key","tag","target"]'
 
 usage() {
-  echo "usage: homelab-deploy.sh --config FILE --state-dir DIR deploy|rollback" >&2
+  echo "usage: homelab-deploy.sh --config FILE --state-dir DIR [--build-root DIR --min-free-gb N] deploy|rollback" >&2
   exit 64
 }
 
@@ -25,10 +26,14 @@ parse_arguments() {
   config=""
   state_dir=""
   action=""
+  build_root=""
+  min_free_gb=""
   while [ $# -gt 0 ]; do
     case $1 in
       --config) [ $# -ge 2 ] || usage; config=$2; shift 2 ;;
       --state-dir) [ $# -ge 2 ] || usage; state_dir=$2; shift 2 ;;
+      --build-root) [ $# -ge 2 ] || usage; build_root=$2; shift 2 ;;
+      --min-free-gb) [ $# -ge 2 ] || usage; min_free_gb=$2; shift 2 ;;
       deploy|rollback) [ -z "$action" ] || usage; action=$1; shift ;;
       *) usage ;;
     esac
@@ -36,6 +41,13 @@ parse_arguments() {
   [ -n "$config" ] && [ -n "$state_dir" ] && [ -n "$action" ] || usage
   [ -f "$config" ] || die "no config at $config"
   [ -d "$state_dir" ] || die "no state directory at $state_dir"
+  if [ -n "$build_root$min_free_gb" ]; then
+    [ -n "$build_root" ] && [ -n "$min_free_gb" ] || usage
+    [[ $min_free_gb =~ ^[0-9]+$ ]] || usage
+    [ -d "$build_root" ] || die "no build root at $build_root"
+  else
+    build_root=$state_dir
+  fi
 }
 
 load_config() {
@@ -145,6 +157,27 @@ require_containerd_store() {
     || refuse "Docker is not using the containerd image store, so image IDs cannot address releases"
 }
 
+free_gb() { df --output=avail -BG "$1" | tail -n 1 | tr -dc '0-9'; }
+
+space_allows() {
+  local headroom=$1 path free
+  [ -n "$min_free_gb" ] || return 0
+  for path in "$(docker info --format '{{.DockerRootDir}}')" "$build_root"; do
+    free=$(free_gb "$path")
+    [[ $free =~ ^[0-9]+$ ]] || { log "cannot read free space at $path"; return 1; }
+    if ((free < min_free_gb + headroom)); then
+      log "$path has ${free} GB free, under the ${min_free_gb} GB floor plus ${headroom} GB"
+      return 1
+    fi
+  done
+}
+
+require_build_space() {
+  space_allows "$build_headroom_gb" && return 0
+  prune
+  space_allows "$build_headroom_gb" || refuse "not enough free disk to build; the release stays as it is"
+}
+
 build_dir=""
 cleanup() {
   [ -z "$build_dir" ] || rm -rf "$build_dir"
@@ -153,13 +186,14 @@ cleanup() {
 
 build_images() {
   local sha=$1 index count
-  build_dir=$(mktemp -d "$state_dir/build.XXXXXX")
+  build_dir=$(mktemp -d "$build_root/$app-build.XXXXXX")
   mkdir "$build_dir/context"
   git -C "$mirror" archive --format=tar "$sha" | tar -x -C "$build_dir/context" || return 1
   count=$(jq '.images | length' "$config")
   : > "$build_dir/release.env"
   for ((index = 0; index < count; index++)); do
     build_image "$sha" "$index" >> "$build_dir/release.env" || return 1
+    space_allows 0 || return 1
   done
   printf 'RELEASE_SHA=%s\n' "$sha" >> "$build_dir/release.env"
   write_file "$next_file" < "$build_dir/release.env"
@@ -314,6 +348,7 @@ deploy() {
   fetch_and_verify "$sha"
   verify_bundle "$sha"
   require_containerd_store
+  require_build_space
 
   trap cleanup EXIT
   build_images "$sha" || fail_release "$sha" "build failed"
