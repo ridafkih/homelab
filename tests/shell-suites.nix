@@ -2,6 +2,7 @@
 let
   suites = [
     "app-deploy.sh"
+    "app-uptime.sh"
     "ci-workflow.sh"
     "compose-lint.sh"
     "exposure.sh"
@@ -27,6 +28,7 @@ pkgs.runCommand "shell-suites"
     nativeBuildInputs = [
       pkgs.bash
       pkgs.coreutils
+      pkgs.curl
       pkgs.diffutils
       pkgs.docker-compose
       pkgs.findutils
@@ -37,6 +39,7 @@ pkgs.runCommand "shell-suites"
       pkgs.gnused
       pkgs.gnutar
       pkgs.jq
+      pkgs.python3
       pkgs.util-linux
     ];
   }
