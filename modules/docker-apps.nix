@@ -54,11 +54,24 @@ let
       templates = [ ];
       mounts = [ "/data/windows" ];
     };
-    voke = appProject "voke";
+    voke = appProject "voke" // {
+      dataDirs = [
+        { path = "postgres"; owner = "999"; mode = "0700"; }
+        { path = "glitchtip"; owner = "0"; mode = "0755"; }
+        { path = "glitchtip/postgres"; owner = "999"; mode = "0700"; }
+        { path = "glitchtip/uploads"; owner = "5000"; mode = "0700"; }
+      ];
+    };
     coop = appProject "coop" // {
       awaits = { unit = "tailscaled.service"; template = "coop.env"; key = "COOP_SSH_GATEWAY_BIND_ADDRESS"; };
     };
   };
+
+  makeDataDirs = project: pkgs.writeShellScript "make-data-dirs" (
+    lib.concatMapStrings
+      (dir: "${pkgs.coreutils}/bin/install -d -o ${dir.owner} -g ${dir.owner} -m ${dir.mode} ${project.dataMount}/${dir.path}\n")
+      project.dataDirs
+  );
 
   unitOf = name: "${name}-compose.service";
 
@@ -96,9 +109,9 @@ let
     } // lib.optionalAttrs (project ? releaseEnv) {
       ConditionPathExists = project.releaseEnv;
     };
-    serviceConfig = lib.optionalAttrs (project ? awaits) {
-      ExecStartPre = waitForAddress project.awaits.template project.awaits.key;
-    } // {
+    serviceConfig = {
+      ExecStartPre = lib.optional (project ? awaits) (waitForAddress project.awaits.template project.awaits.key)
+        ++ lib.optional (project ? dataDirs) (makeDataDirs project);
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = composeCommand name project (upVerb name);
