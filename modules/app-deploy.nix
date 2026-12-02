@@ -5,6 +5,8 @@ let
   docker = config.virtualisation.docker.package;
 
   stateRoot = "/var/lib/homelab-deploy";
+  buildRoot = "/data/homelab-deploy";
+  rootFloorGb = 50;
   configDir = "/etc/homelab-deploy";
   releasesRoot = "/srv/coop/releases";
   installRoot = "${releasesRoot}/install";
@@ -168,7 +170,7 @@ let
     unitConfig = {
       ConditionFileNotEmpty = settings.deployKeyPath;
       ConditionPathExists = "${checkout}/apps/${app}/compose.yaml";
-      RequiresMountsFor = [ stateRoot ];
+      RequiresMountsFor = [ stateRoot buildRoot ];
     };
     serviceConfig = {
       Type = "oneshot";
@@ -176,6 +178,8 @@ let
         "${deployScript}/bin/homelab-deploy"
         "--config" "${configDir}/${app}.json"
         "--state-dir" "${stateRoot}/${app}"
+        "--build-root" buildRoot
+        "--min-free-gb" (toString rootFloorGb)
         "deploy"
       ];
       Nice = 10;
@@ -225,6 +229,7 @@ in
 
   systemd.tmpfiles.settings."10-homelab-deploy" = {
     ${stateRoot} = stateDirectory;
+    ${buildRoot} = stateDirectory;
     ${releasesRoot} = releasesDirectory;
     ${installRoot} = releasesDirectory;
   } // lib.mapAttrs' (app: _: lib.nameValuePair "${stateRoot}/${app}" stateDirectory) apps;
