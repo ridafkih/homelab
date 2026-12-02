@@ -87,9 +87,14 @@ let
     "app-backups.env" = "app-backups/";
     "app-uptime.env" = "app-uptime/";
   };
+  sharedAppRows = [
+    [ "app-uptime.env" "VOKE_OPS_TOKEN" "voke/OPS_TOKEN" ]
+  ];
+  isSharedAppRow = row: builtins.elem (lib.take 3 row) sharedAppRows;
   isAppRow = row:
     if templateOf row == "-" then builtins.any (prefix: lib.hasPrefix prefix (secretOf row)) appSecretPrefixes
-    else builtins.elem (templateOf row) appTemplates && lib.hasPrefix templatePrefix.${templateOf row} (secretOf row);
+    else builtins.elem (templateOf row) appTemplates
+      && (lib.hasPrefix templatePrefix.${templateOf row} (secretOf row) || isSharedAppRow row);
   isPermittedExtra = row:
     (templateOf row == "authentik.env"
       && lib.hasPrefix "authentik/AUTHENTIK_" (secretOf row)
@@ -185,6 +190,7 @@ let
     tableHasNoForbiddenKeys = !(forbidden tableSource);
     tableDeclaresAppTemplates = builtins.all (template: builtins.elem template templates) appTemplates;
     appRowsUseTheirAppNamespace = builtins.all (row: !(builtins.elem (templateOf row) appTemplates) || isAppRow row) tableRows;
+    uptimeProbeSharesVokeOpsToken = builtins.all (shared: builtins.any (row: lib.take 3 row == shared) tableRows) sharedAppRows;
     vokeCarriedSecretsWaitForCutover = builtins.all (rowIs "allow" "voke.env") carriedFromSsm;
     vokeTunnelTokenWaitsForCutover = rowIs "allow" "voke-tunnel.env" "TUNNEL_TOKEN";
     coopTunnelTokenWaitsForCutover = rowIs "allow" "coop-tunnel.env" "TUNNEL_TOKEN";
