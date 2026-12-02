@@ -41,7 +41,10 @@ services:
   plane:
     <<: *app
     image: ${COOP_PLANE_IMAGE:?}
-    entrypoint: [bun, /app/apps/control-plane/dist/server.js]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - install -d -m 0700 /run/coop/github-app && install -m 0600 /run/secrets/github-app /run/coop/github-app/app.json && exec bun /app/apps/control-plane/dist/server.js
     environment:
       COOP_CONTROL_PLANE_HOSTNAME: 0.0.0.0
       COOP_CONTROL_PLANE_PORT: "4100"
@@ -65,7 +68,7 @@ services:
       COOP_DATABASE_URL: ${COOP_DATABASE_URL:?}
     secrets:
       - source: github-app
-        target: /run/coop/github-app/app.json
+        target: /run/secrets/github-app
     depends_on:
       postgres: { condition: service_healthy }
     stop_grace_period: 30s
