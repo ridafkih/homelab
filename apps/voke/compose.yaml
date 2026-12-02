@@ -282,6 +282,7 @@ services:
         from apps.projects.models import Project, ProjectKey
 
         call_command("migrate", interactive=False, skip_checks=True)
+        call_command("createcachetable")
 
         users = get_user_model()
         email = os.environ["DJANGO_SUPERUSER_EMAIL"]
