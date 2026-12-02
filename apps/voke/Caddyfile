@@ -1,0 +1,25 @@
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	reverse_proxy glitchtip:8000 {
+		header_up Host {$GLITCHTIP_HOST}
+		header_up X-Forwarded-Proto https
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Host
+		header_up -X-Real-IP
+		header_up -Forwarded
+		header_up -Forwarded-For
+		header_up -X-Forwarded
+		header_up -X-Client-IP
+		header_up -X-Cluster-Client-IP
+		header_up -True-Client-IP
+		header_up -Cf-Connecting-IP
+		header_up -Cf-Connecting-IPv6
+		header_up -Cf-Pseudo-IPv4
+		header_up -Cf-Ipcountry
+		header_up -Fastly-Client-IP
+	}
+}
