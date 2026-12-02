@@ -27,7 +27,7 @@ case $mode in
   *) usage ;;
 esac
 
-static_tools="docker docker-compose jq grep sed awk"
+static_tools="docker docker-compose jq grep sed awk nix"
 rehearsal_tools="curl ssh ssh-keygen ssh-keyscan ss sha256sum tailscale timeout ip"
 tools=$static_tools
 [ "$mode" = static ] || tools="$static_tools $rehearsal_tools"
@@ -213,6 +213,29 @@ static_checks() {
   local shared
   shared=$(comm -12 <(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$app/coop.env" | LC_ALL=C sort -u) <(awk -F '\t' '$2 != "-" { print $2 }' "$keys" | LC_ALL=C sort -u))
   equal "keys in both the committed coop.env and secrets/keys.tsv" "$shared" ""
+
+  check "tests/shell-suites.nix wires compose-coop.sh" grep -qF '"compose-coop.sh"' "$root/tests/shell-suites.nix"
+  check "the README lists tests/compose-coop.sh" grep -qF 'tests/compose-coop.sh' "$root/README.md"
+
+  local sops="$work/sops-secrets.json" unreadable
+  if (cd "$root" && nix eval --json .#nixosConfigurations.homelab.config.sops.secrets \
+    --apply 'secrets: builtins.attrValues (builtins.mapAttrs (name: secret: { inherit name; inherit (secret) path mode uid; }) secrets)') > "$sops" 2> "$work/sops.err"; then
+    unreadable=$(jq -r --slurpfile sops "$sops" '
+      . as $config
+      | [.services | to_entries[] | select((.value.secrets // []) | length > 0)
+        | .key as $service
+        | (.value.user // "0" | split(":")[0] | tonumber) as $uid
+        | .value.secrets[] | .source as $source
+        | ($config.secrets[$source].file) as $file
+        | ($sops[0] | map(select(.path == $file)) | first) as $secret
+        | select($secret == null or ($secret.uid != $uid and (($secret.mode | .[-1:] | tonumber) % 8) < 4))
+        | "\($service) uid \($uid) cannot read \($file)"]
+      | join("; ")' "$base")
+    equal "container secrets render readable by the service user" "$unreadable" ""
+  else
+    cat "$work/sops.err"
+    fail "nix eval of the sops secrets fails"
+  fi
 
   local cloudflared_image
   cloudflared_image=$(jq -r '.services.cloudflared.image' "$base")
