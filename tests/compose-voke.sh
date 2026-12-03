@@ -84,8 +84,8 @@ else
   scratch=$(mktemp -d -t compose-voke.XXXXXX)
 fi
 secrets=$scratch/secrets
-voke_mount=$scratch/voke-mount
-mkdir -p "$secrets" "$voke_mount"
+voke_mount=$(mktemp -d -t compose-voke-mount.XXXXXX)
+mkdir -p "$secrets"
 chmod 0700 "$scratch" "$secrets"
 remove_scratch() {
   sudo -n rm -rf "$voke_mount"
