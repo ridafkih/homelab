@@ -5,7 +5,7 @@ repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 deploy_script=$repo/scripts/homelab-deploy.sh
 ops_script=$repo/scripts/homelab-ops.sh
 
-for tool in git jq sha256sum timeout sed grep; do
+for tool in git jq openssl sha256sum timeout sed grep; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing tool: $tool"; exit 2; }
 done
 
@@ -833,7 +833,10 @@ ops_run() {
   ops_out=$(printf '%s' "$stdin" | timeout 60 "$@" 2>&1) || ops_rc=$?
 }
 
-ops_args=(--config-dir "$ops_config" --state-root "$ops_state" --deploy-script "$shims/fake-homelab-deploy")
+leaf_certificate=$ops/leaf/ROLES_ANYWHERE_LEAF_CERTIFICATE
+mkdir -p "$ops/leaf"
+ops_args=(--config-dir "$ops_config" --state-root "$ops_state" --deploy-script "$shims/fake-homelab-deploy"
+  --leaf-certificate "$leaf_certificate")
 
 ssh_command() {
   local command=$1 stdin=${2-}
@@ -889,6 +892,35 @@ check "ops deploy-now voke: nothing else is started" "$(grep -vE '^(sudo|journal
 expect_true "ops deploy-now voke: journal tail of the deploy unit" \
   "grep -qE '^journalctl .*-u homelab-deploy@voke\\.service' \"\$SHIM_CALLS\" && printf '%s' \"\$ops_out\" | grep -q 'JOURNAL-TAIL fixture'"
 
+expect_leaf_expiry() {
+  local name=$1 output=$2
+  expect_ops_ok "leaf-expiry $name" "leaf-expiry voke"
+  expect_true "ops leaf-expiry $name: sudo passes the leaf certificate path" \
+    "head -n 1 \"\$SHIM_CALLS\" | grep -qF -- '--leaf-certificate $leaf_certificate --'"
+  check "ops leaf-expiry $name: nothing but sudo is called" "$(grep -vcE '^sudo ' "$SHIM_CALLS" || true)" 0
+  check "ops leaf-expiry $name: output" "$ops_out" "$output"
+}
+
+ssh_command "leaf-expiry voke"
+expect_leaf_expiry "before the certificate is rendered" "not-rendered"
+
+: > "$leaf_certificate"
+ssh_command "leaf-expiry voke"
+expect_leaf_expiry "with an empty certificate file" "not-rendered"
+
+openssl req -x509 -newkey ed25519 -nodes -keyout "$ops/leaf/key.pem" -out "$leaf_certificate" \
+  -subj /OU=voke/CN=voke-homelab -set_serial 0x0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C \
+  -not_after 20281201001645Z 2>/dev/null
+ssh_command "leaf-expiry voke"
+expect_leaf_expiry "with the rendered leaf" $'serial=0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C\nnotAfter=2028-12-01 00:16:45Z'
+check "ops leaf-expiry: the private key is never read" "$(printf '%s' "$ops_out" | grep -c 'PRIVATE' || true)" 0
+
+printf 'not a certificate\n' > "$leaf_certificate"
+ssh_command "leaf-expiry voke"
+check "ops leaf-expiry with an unreadable certificate: exit" "$([ "$ops_rc" != 0 ] && echo nonzero || echo zero)" nonzero
+check "ops leaf-expiry with an unreadable certificate: no notAfter" "$(printf '%s' "$ops_out" | grep -c '^notAfter=' || true)" 0
+rm -f "$leaf_certificate"
+
 ssh_command "voke-cli google subscriber get --subscriber-id voke-prod"
 expect_ops_ok "voke-cli get" "voke-cli google subscriber get --subscriber-id voke-prod"
 expect_root_call "voke-cli get" \
@@ -939,7 +971,9 @@ for command in \
   "voke-cli google subscriber get --subscriber-id -x" "voke-cli google subscriber get --Subscriber-id x" \
   "voke-cli google subscriber get --subscriber-id voke-prod --policy" "voke-cli google subscriber get -- voke-prod" \
   "voke-cli google subscriber get --subscriber_id x" "voke-cli bash" "voke-cli ../../bin/sh" \
-  "coop-cli accounts ids" "backup voke --wait" "deploy-now voke --no-block"; do
+  "coop-cli accounts ids" "backup voke --wait" "deploy-now voke --no-block" \
+  "leaf-expiry" "leaf-expiry coop" "leaf-expiry jellyfin" "leaf-expiry voke coop" "leaf-expiry ../voke" "leaf-expiry voke --path" \
+  "leaf-expiry /run/secrets/voke/ROLES_ANYWHERE_LEAF_KEY"; do
   refuse_ssh "$command"
 done
 refuse_ssh "$newline" "a newline"
@@ -960,6 +994,11 @@ root_pass 0 deploy-now jellyfin
 expect_refused "the root pass with an unknown app"
 root_pass 0 backup "voke coop"
 expect_refused "the root pass with a word holding a space"
+ops_run "" env -u SSH_ORIGINAL_COMMAND FAKE_UID=0 "$ops_script" --config-dir "$ops_config" --state-root "$ops_state" \
+  --deploy-script "$shims/fake-homelab-deploy" -- leaf-expiry voke
+expect_refused "the root pass without --leaf-certificate"
+root_pass 0 leaf-expiry coop
+expect_refused "the root pass asking for a leaf Coop does not have"
 root_pass 0 backup voke
 check "the root pass runs a valid command itself: exit" "$ops_rc" 0
 check "the root pass runs a valid command itself: argv" "$(tr '\n' '|' < "$SHIM_CALLS")" "systemctl start --wait voke-backup.service|"
