@@ -507,7 +507,7 @@ www=$(in_network -H 'Host: www.coop.dev' 'http://docs:8080/pricing?ref=x')
 equal "www.coop.dev redirects to the apex with the query kept" "$(printf '%s' "$www" | cut -d ' ' -f 1,2)" "301 https://coop.dev/pricing?ref=x"
 
 host_blob=$(cut -d ' ' -f 2 "$work/host.pub")
-scanned=$(ssh-keyscan -T 10 -t ed25519 -p 12222 "$tailnet_ip" 2>/dev/null | awk '{ print $3 }' | head -n 1)
+scanned=$(ssh-keyscan -T 10 -t ed25519 -p 12222 "$tailnet_ip" 2>/dev/null | awk '!/^#/ { print $3 }' | head -n 1)
 equal "ssh-keyscan over the tailnet gets the fixture host key" "$scanned" "$host_blob"
 ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -i "$work/probe" -p 12222 "probe@$tailnet_ip" true >/dev/null 2>&1 || true
 sleep 2
@@ -536,7 +536,7 @@ else
 fi
 equal "plane was not restarted with cloudflared" "$(docker inspect -f '{{.State.StartedAt}}' "$(service_container plane)")" "$plane_started"
 equal "ssh-gateway was not restarted with cloudflared" "$(docker inspect -f '{{.State.StartedAt}}' "$(service_container ssh-gateway)")" "$gateway_started"
-scanned=$(ssh-keyscan -T 10 -t ed25519 -p 12222 "$tailnet_ip" 2>/dev/null | awk '{ print $3 }' | head -n 1)
+scanned=$(ssh-keyscan -T 10 -t ed25519 -p 12222 "$tailnet_ip" 2>/dev/null | awk '!/^#/ { print $3 }' | head -n 1)
 equal "the gateway still answers over the tailnet after the cloudflared restart" "$scanned" "$host_blob"
 unmet+=("agent websocket reconnect and resend after acked_seq across a cloudflared restart: a quick tunnel changes hostname on restart, so it needs a named scratch tunnel and an enrolled fixture host (0675 moves it to the cutover smoke)")
 
