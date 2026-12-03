@@ -144,7 +144,9 @@ let
         }))
         (image "COOP_MIGRATOR_IMAGE" "homelab/coop-migrator" "images/migrator/Dockerfile" null coopRevision)
         (image "COOP_SSH_GATEWAY_IMAGE" "homelab/coop-ssh-gateway" "images/ssh-gateway/Dockerfile" null coopRevision)
-        (image "COOP_DOCS_IMAGE" "homelab/coop-docs" "images/docs/Dockerfile" null coopRevision)
+        (image "COOP_DOCS_IMAGE" "homelab/coop-docs" "images/docs/Dockerfile" null (coopRevision // {
+          COOP_DOCS_GA4 = "G-0YB71GQTLE";
+        }))
       ];
       migrateService = null;
       healthServices = [ "postgres" "plane" "ssh-gateway" "docs" "cloudflared" ];
