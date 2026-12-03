@@ -1,0 +1,380 @@
+name: voke
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+x-postgres-flags: &postgres-flags
+  - postgres
+  - -c
+  - password_encryption=scram-sha-256
+  - -c
+  - log_min_duration_statement=500
+  - -c
+  - log_parameter_max_length=0
+  - -c
+  - log_parameter_max_length_on_error=0
+
+x-postgres-init: &postgres-init
+  POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+  POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+
+x-aws: &aws
+  AWS_REGION: ${AWS_REGION:?}
+  VOKE_KMS_KEY_ID: ${VOKE_KMS_KEY_ID:?}
+  VOKE_ACCOUNT_KEY_TABLE: ${VOKE_ACCOUNT_KEY_TABLE:?}
+  VOKE_AWS_ENDPOINT_KIND: ${VOKE_AWS_ENDPOINT_KIND:?}
+  VOKE_ROLES_ANYWHERE_TRUST_ANCHOR_ARN: ${VOKE_ROLES_ANYWHERE_TRUST_ANCHOR_ARN:?}
+  VOKE_ROLES_ANYWHERE_PROFILE_ARN: ${VOKE_ROLES_ANYWHERE_PROFILE_ARN:?}
+  VOKE_ROLES_ANYWHERE_ROLE_ARN: ${VOKE_ROLES_ANYWHERE_ROLE_ARN:?}
+  VOKE_ROLES_ANYWHERE_CERTIFICATE_PATH: ${VOKE_ROLES_ANYWHERE_CERTIFICATE_PATH:?}
+  VOKE_ROLES_ANYWHERE_PRIVATE_KEY_PATH: ${VOKE_ROLES_ANYWHERE_PRIVATE_KEY_PATH:?}
+  VOKE_AWS_SIGNING_HELPER_PATH: ${VOKE_AWS_SIGNING_HELPER_PATH:?}
+
+x-roles-anywhere-files: &roles-anywhere-files
+  - type: bind
+    source: /run/secrets/voke/ROLES_ANYWHERE_LEAF_CERTIFICATE
+    target: ${VOKE_ROLES_ANYWHERE_CERTIFICATE_PATH:?}
+    read_only: true
+    bind: { create_host_path: false }
+  - type: bind
+    source: /run/secrets/voke/ROLES_ANYWHERE_LEAF_KEY
+    target: ${VOKE_ROLES_ANYWHERE_PRIVATE_KEY_PATH:?}
+    read_only: true
+    bind: { create_host_path: false }
+
+x-apple-sign-in: &apple-sign-in
+  APPLE_CLIENT_ID: co.voke.app
+  APPLE_SERVICES_ID: co.voke.app.signin
+  AUTH_APPLE_ANDROID: "on"
+  AUTH_APPLE_VERIFIER: apple
+  APPLE_TEAM_ID: ${APPLE_TEAM_ID:?}
+  APPLE_KEY_ID: ${APPLE_KEY_ID:?}
+  APPLE_SIWA_P8: ${APPLE_SIWA_P8:?}
+
+x-google: &google
+  GOOGLE_TOKEN_ORIGIN: https://oauth2.googleapis.com
+  GOOGLE_STS_ORIGIN: https://sts.googleapis.com
+  GOOGLE_IAM_CREDENTIALS_ORIGIN: https://iamcredentials.googleapis.com
+  GOOGLE_HEALTH_SUBSCRIBER_ID: ${GOOGLE_HEALTH_SUBSCRIBER_ID:?}
+  GOOGLE_HEALTH_PROJECT_NUMBER: ${GOOGLE_HEALTH_PROJECT_NUMBER:?}
+  GOOGLE_WEBHOOK_AUTHORIZATION: ${GOOGLE_WEBHOOK_AUTHORIZATION:?}
+  GOOGLE_WIF_AUDIENCE: ${GOOGLE_WIF_AUDIENCE:?}
+  GOOGLE_SUBSCRIPTIONS_SERVICE_ACCOUNT: ${GOOGLE_SUBSCRIPTIONS_SERVICE_ACCOUNT:?}
+
+x-directory: &directory
+  VOKE_REGION: ${VOKE_REGION:?}
+  VOKE_DIRECTORY_TABLE: ${VOKE_DIRECTORY_TABLE:?}
+  VOKE_DIRECTORY_AWS_REGION: ${VOKE_DIRECTORY_AWS_REGION:?}
+  DIRECTORY_PEPPER: ${DIRECTORY_PEPPER:?}
+
+x-app: &app
+  <<: [*aws, *apple-sign-in, *google, *directory]
+  NODE_ENV: ${NODE_ENV:?}
+  PORT: "8080"
+  DATABASE_URL: ${DATABASE_URL:?}
+  DATABASE_DIRECT_URL: ${DATABASE_DIRECT_URL:?}
+  VOKE_API_ORIGIN: ${VOKE_API_ORIGIN:?}
+  VOKE_AUTH_ORIGIN: ${VOKE_AUTH_ORIGIN:?}
+  VOKE_WEB_ORIGIN: ${VOKE_WEB_ORIGIN:?}
+  VOKE_MCP_RESOURCE: ${VOKE_MCP_RESOURCE:?}
+  VOKE_WEB_DIST_DIR: /app/apps/web/dist
+  OPS_TOKEN: ${OPS_TOKEN:?}
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
+  INVITE_TOKEN_PEPPER: ${INVITE_TOKEN_PEPPER:?}
+  MCP_REQUEST_STATE_KEY: ${MCP_REQUEST_STATE_KEY:?}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?}
+  GOOGLE_API_ORIGIN: https://health.googleapis.com
+  GOOGLE_AUTHORIZATION_ORIGIN: https://accounts.google.com
+  GOOGLE_WEBHOOK_KEYSET_URL: https://www.gstatic.com/googlehealthapi/webhooks/webhooks_public_keyset.json
+  APP_STORE_VERIFIER: apple
+  APPLE_BUNDLE_ID: co.voke.app
+  APPLE_APP_APPLE_ID: "6821444312"
+  APPLE_ROOT_CA_PATH: /app/assets/apple/AppleRootCA-G3.cer
+  PRELAUNCH_COMP_NEW_ACCOUNTS: "true"
+  VOKE_EMAIL_SENDER: ses
+  REMINDER_EMAIL_FROM: Voke <${VOKE_REMINDER_MAILBOX:?}@${VOKE_EMAIL_DOMAIN:?}>
+  SES_CONFIGURATION_SET: ${SES_CONFIGURATION_SET:?}
+  VOKE_AI_PROVIDER: gateway
+  VOKE_AI_REGION: ${VOKE_AI_REGION:?}
+  AI_GATEWAY_API_KEY: ${AI_GATEWAY_API_KEY:?}
+  VOKE_PUSH_SENDER: apns
+  APNS_TOPIC: co.voke.app
+  APNS_KEY_ID: ${APNS_KEY_ID:?}
+  APNS_TEAM_ID: ${APNS_TEAM_ID:?}
+  APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:?}
+  VOKE_CRASH_REPORTS: "on"
+  VOKE_CRASH_REPORTS_DSN: https://${GLITCHTIP_SERVER_PUBLIC_KEY:?}@${GLITCHTIP_HOST:?}/2
+
+x-app-service: &app-service
+  volumes: *roles-anywhere-files
+  networks: [db, app]
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+  restart: unless-stopped
+  stop_grace_period: 60s
+  logging: *logging
+
+x-glitchtip: &glitchtip
+  SERVER_ROLE: all_in_one
+  PORT: "8000"
+  GLITCHTIP_DOMAIN: https://${GLITCHTIP_HOST:?}
+  ALLOWED_HOSTS: ${GLITCHTIP_HOST:?}
+  CSRF_TRUSTED_ORIGINS: https://${GLITCHTIP_HOST:?}
+  SECRET_KEY: ${SECRET_KEY:?}
+  DATABASE_HOST: glitchtip-postgres
+  DATABASE_PORT: "5432"
+  DATABASE_NAME: glitchtip
+  DATABASE_USER: glitchtip
+  DATABASE_PASSWORD: ${DATABASE_PASSWORD:?}
+  VALKEY_URL: ""
+  ENABLE_USER_REGISTRATION: "false"
+  ENABLE_ORGANIZATION_CREATION: "false"
+  GLITCHTIP_ENABLE_UPTIME: "false"
+  GLITCHTIP_ENABLE_LOGS: "false"
+  GLITCHTIP_RETENTION_DAYS: ${GLITCHTIP_RETENTION_DAYS:?}
+  GLITCHTIP_EVENT_HOT_DAYS: ${GLITCHTIP_RETENTION_DAYS:?}
+  GLITCHTIP_FILE_RETENTION_DAYS: ${GLITCHTIP_FILE_RETENTION_DAYS:?}
+  GLITCHTIP_PII_SCRUB_DEFAULT: '{"enabled":true}'
+  EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+  DEFAULT_FROM_EMAIL: errors@${GLITCHTIP_HOST:?}
+  DEFAULT_FILE_STORAGE: django.core.files.storage.FileSystemStorage
+  MEDIA_ROOT: /code/uploads
+
+services:
+  postgres:
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    command: *postgres-flags
+    environment:
+      <<: *postgres-init
+      POSTGRES_USER: ${VOKE_DB_ADMIN_USER:?}
+      POSTGRES_PASSWORD: ${VOKE_DB_ADMIN_PASSWORD:?}
+      POSTGRES_DB: ${VOKE_DATABASE_NAME:?}
+    volumes:
+      - type: bind
+        source: /var/lib/voke/postgres
+        target: /var/lib/postgresql
+        bind: { create_host_path: false }
+    networks: [db]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, "${VOKE_DB_ADMIN_USER:?}", -d, "${VOKE_DATABASE_NAME:?}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    stop_grace_period: 60s
+    logging: *logging
+
+  dbinit:
+    image: ${VOKE_CLI_IMAGE:?}
+    command: [db-roles]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+      DATABASE_MIGRATE_URL: ${DATABASE_MIGRATE_URL:?}
+      VOKE_DB_ADMIN_USER: ${VOKE_DB_ADMIN_USER:?}
+      VOKE_DB_ADMIN_PASSWORD: ${VOKE_DB_ADMIN_PASSWORD:?}
+    networks: [db]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    logging: *logging
+
+  migrate:
+    image: ${VOKE_SERVER_IMAGE:?}
+    entrypoint: [/app/voke-migrate]
+    environment:
+      DATABASE_DIRECT_URL: ${DATABASE_MIGRATE_URL:?}
+      VOKE_MIGRATIONS_DIR: /app/packages/db/drizzle
+    networks: [db]
+    depends_on:
+      dbinit: { condition: service_completed_successfully }
+    restart: "no"
+    logging: *logging
+
+  server:
+    <<: *app-service
+    image: ${VOKE_SERVER_IMAGE:?}
+    environment:
+      <<: *app
+      VOKE_ROLE: web
+
+  worker:
+    <<: *app-service
+    image: ${VOKE_SERVER_IMAGE:?}
+    environment:
+      <<: *app
+      VOKE_ROLE: worker
+
+  cli:
+    image: ${VOKE_CLI_IMAGE:?}
+    profiles: [run]
+    environment:
+      <<: [*aws, *apple-sign-in, *google, *directory]
+      NODE_ENV: ${NODE_ENV:?}
+      DATABASE_URL: ${DATABASE_URL:?}
+      DATABASE_DIRECT_URL: ${DATABASE_DIRECT_URL:?}
+      VOKE_AUTH_ORIGIN: ${VOKE_AUTH_ORIGIN:?}
+      VOKE_WEB_ORIGIN: ${VOKE_WEB_ORIGIN:?}
+      VOKE_MCP_RESOURCE: ${VOKE_MCP_RESOURCE:?}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
+      GOOGLE_HEALTH_API_ORIGIN: https://health.googleapis.com
+      GOOGLE_WEBHOOK_ENDPOINT: ${VOKE_API_ORIGIN:?}/webhooks/google
+      GOOGLE_ADMIN_CREDENTIAL: workload-identity
+    volumes: *roles-anywhere-files
+    networks: [db, app]
+    restart: "no"
+    logging: *logging
+
+  backup:
+    image: ${VOKE_BACKUP_IMAGE:?}
+    profiles: [run]
+    user: "65532:65532"
+    environment:
+      <<: *aws
+      DATABASE_DIRECT_URL: ${DATABASE_DIRECT_URL:?}
+      CANARY_ACCOUNT_ID: ${CANARY_ACCOUNT_ID:?}
+    volumes: *roles-anywhere-files
+    networks: [db, app]
+    restart: "no"
+    logging: *logging
+
+  glitchtip-postgres:
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    command: *postgres-flags
+    environment:
+      <<: *postgres-init
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?}
+      POSTGRES_DB: glitchtip
+    volumes:
+      - type: bind
+        source: /var/lib/voke/glitchtip/postgres
+        target: /var/lib/postgresql
+        bind: { create_host_path: false }
+    networks: [errors-db]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, glitchtip, -d, glitchtip]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    stop_grace_period: 60s
+    logging: *logging
+
+  errors-init:
+    image: glitchtip/glitchtip:6.2.6@sha256:a3d8eb1b36c1e1603d55ab32711ea3dd8115874742a781a57391a62a16e0dff6
+    entrypoint: [python, -c]
+    command:
+      - |
+        import os
+        import uuid
+        import django
+
+        os.environ.setdefault("DJANGO_SETTINGS_MODULE", "glitchtip.settings")
+        django.setup()
+
+        from django.contrib.auth import get_user_model
+        from django.core.management import call_command
+        from django.core.management.color import no_style
+        from django.db import connection
+        from apps.organizations_ext.models import Organization
+        from apps.projects.models import Project, ProjectKey
+
+        call_command("migrate", interactive=False, skip_checks=True)
+        call_command("createcachetable")
+
+        users = get_user_model()
+        email = os.environ["DJANGO_SUPERUSER_EMAIL"]
+        admin = users.objects.filter(email=email).first()
+        if admin is None:
+            admin = users.objects.create_superuser(email=email, password=os.environ["DJANGO_SUPERUSER_PASSWORD"])
+
+        organization = Organization.objects.filter(slug="voke").first()
+        if organization is None:
+            organization = Organization.objects.create(name="Voke", slug="voke")
+            organization.add_user(admin)
+
+        for project_id, name, key in (
+            (1, "mobile", os.environ["GLITCHTIP_MOBILE_PUBLIC_KEY"]),
+            (2, "server", os.environ["GLITCHTIP_SERVER_PUBLIC_KEY"]),
+        ):
+            project = Project.objects.filter(id=project_id).first()
+            if project is None:
+                project = Project.objects.create(id=project_id, organization=organization, name=name)
+            if (project.organization_id, project.slug) != (organization.id, name):
+                raise SystemExit(f"project {project_id} is {project.organization.slug}/{project.slug}, not voke/{name}")
+            public_key = uuid.UUID(key)
+            ProjectKey.objects.get_or_create(project=project, public_key=public_key)
+            ProjectKey.objects.filter(project=project).exclude(public_key=public_key).delete()
+
+        with connection.cursor() as cursor:
+            for statement in connection.ops.sequence_reset_sql(no_style(), [Project]):
+                cursor.execute(statement)
+    environment:
+      <<: *glitchtip
+      DJANGO_SUPERUSER_EMAIL: ${GLITCHTIP_ADMIN_MAILBOX:?}@${VOKE_DOMAIN:?}
+      DJANGO_SUPERUSER_PASSWORD: ${DJANGO_SUPERUSER_PASSWORD:?}
+      GLITCHTIP_MOBILE_PUBLIC_KEY: ${GLITCHTIP_MOBILE_PUBLIC_KEY:?}
+      GLITCHTIP_SERVER_PUBLIC_KEY: ${GLITCHTIP_SERVER_PUBLIC_KEY:?}
+    networks: [errors-db]
+    depends_on:
+      glitchtip-postgres: { condition: service_healthy }
+    restart: "no"
+    logging: *logging
+
+  glitchtip:
+    image: glitchtip/glitchtip:6.2.6@sha256:a3d8eb1b36c1e1603d55ab32711ea3dd8115874742a781a57391a62a16e0dff6
+    environment: *glitchtip
+    volumes:
+      - type: bind
+        source: /var/lib/voke/glitchtip/uploads
+        target: /code/uploads
+        bind: { create_host_path: false }
+    networks: [errors-db, errors]
+    depends_on:
+      errors-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+    environment:
+      GLITCHTIP_HOST: ${GLITCHTIP_HOST:?}
+    volumes:
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [errors]
+    depends_on:
+      glitchtip: { condition: service_started }
+    restart: unless-stopped
+    logging: *logging
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    command: [tunnel, --no-autoupdate, --config, /etc/cloudflared/config.yaml, run]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?}
+      TUNNEL_POST_QUANTUM: "true"
+    volumes:
+      - type: bind
+        source: ./cloudflared.yaml
+        target: /etc/cloudflared/config.yaml
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [app, errors]
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  db:
+    internal: true
+  errors-db:
+    internal: true
+  errors:
+    internal: true
+  app: {}

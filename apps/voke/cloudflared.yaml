@@ -1,0 +1,12 @@
+ingress:
+  - hostname: api.voke.co
+    service: http://server:8080
+  - hostname: auth.voke.co
+    service: http://server:8080
+  - hostname: mcp.voke.co
+    service: http://server:8080
+  - hostname: app.voke.co
+    service: http://server:8080
+  - hostname: errors.voke.co
+    service: http://caddy:8080
+  - service: http_status:404

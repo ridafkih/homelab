@@ -1,0 +1,206 @@
+x-local-aws: &local-aws
+  VOKE_AWS_ENDPOINT_KIND: local
+  VOKE_KMS_ENDPOINT: http://local-kms:4599
+  VOKE_DYNAMODB_ENDPOINT: http://dynamodb-local:8000
+  VOKE_LOCAL_AWS_ACCESS_KEY_ID: vokelocal
+  VOKE_LOCAL_AWS_SECRET_ACCESS_KEY: vokelocal
+  VOKE_ROLES_ANYWHERE_TRUST_ANCHOR_ARN: !reset null
+  VOKE_ROLES_ANYWHERE_PROFILE_ARN: !reset null
+  VOKE_ROLES_ANYWHERE_ROLE_ARN: !reset null
+  VOKE_ROLES_ANYWHERE_CERTIFICATE_PATH: !reset null
+  VOKE_ROLES_ANYWHERE_PRIVATE_KEY_PATH: !reset null
+  VOKE_AWS_SIGNING_HELPER_PATH: !reset null
+
+x-fake-providers: &fake-providers
+  <<: *local-aws
+  NODE_ENV: development
+  VOKE_DIRECTORY_DYNAMODB_ENDPOINT: http://dynamodb-local:8000
+  AUTH_APPLE_VERIFIER: fake
+  AUTH_FAKE_APPLE_ISSUER: http://127.0.0.1:4010
+  APPLE_TEAM_ID: !reset null
+  APPLE_KEY_ID: !reset null
+  APPLE_SIWA_P8: !reset null
+  VOKE_EMAIL_SENDER: fake
+  REMINDER_EMAIL_FROM: !reset null
+  SES_CONFIGURATION_SET: !reset null
+  VOKE_PUSH_SENDER: fake
+  VOKE_PUSH_OUTBOX_PATH: /tmp/push-outbox.jsonl
+  APNS_TOPIC: !reset null
+  APNS_KEY_ID: !reset null
+  APNS_TEAM_ID: !reset null
+  APNS_PRIVATE_KEY: !reset null
+  VOKE_AI_PROVIDER: fake
+  AI_GATEWAY_API_KEY: !reset null
+  VOKE_CRASH_REPORTS: "off"
+  VOKE_CRASH_REPORTS_DSN: !reset null
+
+x-local-stack: &local-stack
+  local-kms: { condition: service_healthy }
+  dynamodb-local: { condition: service_healthy }
+  aws-seed: { condition: service_completed_successfully }
+
+x-quick-tunnel: &quick-tunnel
+  image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+  environment:
+    TUNNEL_POST_QUANTUM: "true"
+  networks: [app]
+  restart: "no"
+
+services:
+  postgres:
+    volumes: !override
+      - type: volume
+        source: postgres
+        target: /var/lib/postgresql
+
+  glitchtip-postgres:
+    volumes: !override
+      - type: volume
+        source: glitchtip-postgres
+        target: /var/lib/postgresql
+
+  glitchtip:
+    volumes: !override
+      - type: volume
+        source: glitchtip-uploads
+        target: /code/uploads
+
+  server:
+    environment: *fake-providers
+    volumes: !reset []
+    depends_on: *local-stack
+
+  worker:
+    environment: *fake-providers
+    volumes: !reset []
+    depends_on: *local-stack
+
+  cli:
+    environment:
+      <<: *local-aws
+      NODE_ENV: development
+      VOKE_DIRECTORY_DYNAMODB_ENDPOINT: http://dynamodb-local:8000
+    volumes: !reset []
+
+  backup:
+    environment: *local-aws
+    volumes: !reset []
+
+  cloudflared:
+    profiles: [named-tunnel]
+
+  fake-apple:
+    image: ${VOKE_FAKE_APPLE_IMAGE:?}
+    network_mode: service:server
+    environment:
+      FAKE_APPLE_HOST: 0.0.0.0
+      FAKE_APPLE_PORT: "4010"
+      FAKE_APPLE_ISSUER: http://127.0.0.1:4010
+      FAKE_APPLE_TOKEN_TTL_SECONDS: "600"
+    depends_on:
+      server: { condition: service_started }
+    restart: unless-stopped
+
+  local-kms:
+    image: nsmithuk/local-kms:3.12.0@sha256:7c987f75e10d775630117293f86d09666169d0416e442244e55f816a002e0e77
+    environment:
+      PORT: "4599"
+      KMS_REGION: ${AWS_REGION:?}
+      KMS_ACCOUNT_ID: "111122223333"
+      KMS_SEED_PATH: /init/seed.yaml
+    configs:
+      - source: kms-seed
+        target: /init/seed.yaml
+    networks: [db]
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, "4599"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  dynamodb-local:
+    image: amazon/dynamodb-local:3.3.1@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
+    command: [-jar, DynamoDBLocal.jar, -inMemory, -sharedDb]
+    networks: [db]
+    healthcheck:
+      test: [CMD, curl, --silent, --output, /dev/null, http://127.0.0.1:8000]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  aws-seed:
+    image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    entrypoint: [sh, -c]
+    command:
+      - |
+        set -eu
+        create_table() {
+          body=$$(curl -sS -H "Authorization: AWS4-HMAC-SHA256 Credential=vokelocal/20260101/$$AWS_REGION/dynamodb/aws4_request, SignedHeaders=host, Signature=0" \
+            -H 'X-Amz-Target: DynamoDB_20120810.CreateTable' -H 'content-type: application/x-amz-json-1.0' \
+            --data "{\"TableName\":\"$$1\",\"AttributeDefinitions\":[{\"AttributeName\":\"$$2\",\"AttributeType\":\"S\"}],\"KeySchema\":[{\"AttributeName\":\"$$2\",\"KeyType\":\"HASH\"}],\"BillingMode\":\"PAY_PER_REQUEST\"}" \
+            http://dynamodb-local:8000/)
+          case $$body in
+            *TableDescription* | *ResourceInUseException*) ;;
+            *) echo "$$body" >&2; exit 1 ;;
+          esac
+        }
+        create_table "$$VOKE_ACCOUNT_KEY_TABLE" account_id
+        create_table "$$VOKE_DIRECTORY_TABLE" pk
+    environment:
+      AWS_REGION: ${AWS_REGION:?}
+      VOKE_ACCOUNT_KEY_TABLE: ${VOKE_ACCOUNT_KEY_TABLE:?}
+      VOKE_DIRECTORY_TABLE: ${VOKE_DIRECTORY_TABLE:?}
+    networks: [db]
+    depends_on:
+      dynamodb-local: { condition: service_healthy }
+    restart: "no"
+
+  whoami:
+    image: traefik/whoami:v1.11.0@sha256:200689790a0a0ea48ca45992e0450bc26ccab5307375b41c84dfc4f2475937ab
+    networks: [app]
+
+  qt-api:
+    <<: *quick-tunnel
+    command: [tunnel, --no-autoupdate, --url, http://server:8080]
+
+  qt-auth:
+    <<: *quick-tunnel
+    command: [tunnel, --no-autoupdate, --url, http://server:8080]
+
+  qt-app:
+    <<: *quick-tunnel
+    command: [tunnel, --no-autoupdate, --url, http://server:8080]
+
+  qt-mcp:
+    <<: *quick-tunnel
+    command: [tunnel, --no-autoupdate, --url, http://server:8080]
+
+  qt-errors:
+    <<: *quick-tunnel
+    command: [tunnel, --no-autoupdate, --url, http://caddy:8080]
+    networks: [app, errors]
+
+  qt-whoami:
+    <<: *quick-tunnel
+    command: [tunnel, --no-autoupdate, --url, http://whoami]
+    depends_on: [whoami]
+
+configs:
+  kms-seed:
+    content: |
+      Keys:
+        Symmetric:
+          Aes:
+            - Metadata:
+                KeyId: 6f1d3a2e-7c4b-4e59-9a0d-2b8f5c1e4a77
+                Description: Voke rehearsal data key wrapping key
+              BackingKeys:
+                - 4b1f0e9a7c3d2e8f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f
+      Aliases:
+        - AliasName: ${VOKE_KMS_KEY_ID:?}
+          TargetKeyId: 6f1d3a2e-7c4b-4e59-9a0d-2b8f5c1e4a77
+
+volumes:
+  postgres:
+  glitchtip-postgres:
+  glitchtip-uploads:

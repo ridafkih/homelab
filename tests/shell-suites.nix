@@ -13,6 +13,7 @@ let
   outsideTheSandbox = [
     "app-backups.sh"
     "ci-workflow-lint.sh"
+    "compose-voke.sh"
     "secrets-age-keys.sh"
     "secrets-repo.sh"
     "secrets-values.sh"
