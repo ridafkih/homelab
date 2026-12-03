@@ -18,6 +18,7 @@ parse_arguments() {
   config_dir=""
   state_root=""
   deploy_script=""
+  leaf_certificate=""
   root_pass=false
   words=()
   while [ $# -gt 0 ]; do
@@ -25,11 +26,13 @@ parse_arguments() {
       --config-dir) [ $# -ge 2 ] || refuse "--config-dir needs a value"; config_dir=$2; shift 2 ;;
       --state-root) [ $# -ge 2 ] || refuse "--state-root needs a value"; state_root=$2; shift 2 ;;
       --deploy-script) [ $# -ge 2 ] || refuse "--deploy-script needs a value"; deploy_script=$2; shift 2 ;;
+      --leaf-certificate) [ $# -ge 2 ] || refuse "--leaf-certificate needs a value"; leaf_certificate=$2; shift 2 ;;
       --) shift; root_pass=true; words=("$@"); break ;;
       *) refuse "unknown argument $1" ;;
     esac
   done
-  [ -n "$config_dir" ] && [ -n "$state_root" ] && [ -n "$deploy_script" ] || refuse "missing --config-dir, --state-root or --deploy-script"
+  [ -n "$config_dir" ] && [ -n "$state_root" ] && [ -n "$deploy_script" ] && [ -n "$leaf_certificate" ] ||
+    refuse "missing --config-dir, --state-root, --deploy-script or --leaf-certificate"
 }
 
 words_from_ssh() {
@@ -94,6 +97,10 @@ validate() {
       [ ${#words[@]} -eq 2 ] || refuse "${words[0]} takes exactly one app"
       known_app "${words[1]}" || refuse "${words[1]} is not an app"
       ;;
+    leaf-expiry)
+      [ ${#words[@]} -eq 2 ] || refuse "leaf-expiry takes exactly one app"
+      [ "${words[1]}" = voke ] || refuse "${words[1]} has no leaf certificate"
+      ;;
     voke-cli)
       known_app voke || refuse "voke is not configured"
       local length
@@ -114,6 +121,14 @@ run_voke_cli() {
   exec "${compose[@]}" --env-file "$state_root/voke/release.env" run --rm -T "$service" "${words[@]:1}"
 }
 
+leaf_expiry() {
+  if [ ! -s "$leaf_certificate" ]; then
+    echo not-rendered
+    exit 0
+  fi
+  exec openssl x509 -in "$leaf_certificate" -noout -serial -enddate -dateopt iso_8601
+}
+
 deploy_now() {
   local app=$1 unit="homelab-deploy@$1.service" status=0
   rm -f "$state_root/$app/failed-sha"
@@ -131,6 +146,7 @@ run_as_root() {
     drill) exec systemd-run --pipe --wait --collect -u "$app-drill-$(date +%s)" app-drill "$app" ;;
     rollback) exec "$deploy_script" --config "$(config_of "$app")" --state-dir "$state_root/$app" rollback ;;
     deploy-now) deploy_now "$app" ;;
+    leaf-expiry) leaf_expiry ;;
     voke-cli) run_voke_cli ;;
   esac
 }
@@ -140,7 +156,8 @@ escalate() {
   validate
   local self
   self=$(readlink -f "${BASH_SOURCE[0]}")
-  exec sudo -n "$self" --config-dir "$config_dir" --state-root "$state_root" --deploy-script "$deploy_script" -- "${words[@]}"
+  exec sudo -n "$self" --config-dir "$config_dir" --state-root "$state_root" --deploy-script "$deploy_script" \
+    --leaf-certificate "$leaf_certificate" -- "${words[@]}"
 }
 
 parse_arguments "$@"

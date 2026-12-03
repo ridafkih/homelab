@@ -39,6 +39,7 @@ pkgs.runCommand "shell-suites"
       pkgs.gnused
       pkgs.gnutar
       pkgs.jq
+      pkgs.openssl
       pkgs.python3
       pkgs.util-linux
     ];

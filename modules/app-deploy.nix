@@ -39,7 +39,7 @@ let
 
   opsScript = pkgs.writeShellApplication {
     name = "homelab-ops-root";
-    runtimeInputs = [ docker pkgs.coreutils pkgs.jq config.systemd.package ];
+    runtimeInputs = [ docker pkgs.coreutils pkgs.jq pkgs.openssl config.systemd.package ];
     text = withoutShebang ../scripts/homelab-ops.sh;
   };
 
@@ -47,6 +47,7 @@ let
     "--config-dir" configDir
     "--state-root" stateRoot
     "--deploy-script" "${deployScript}/bin/homelab-deploy"
+    "--leaf-certificate" config.sops.secrets."voke/ROLES_ANYWHERE_LEAF_CERTIFICATE".path
   ];
 
   opsCommand = pkgs.writeShellScript "homelab-ops" ''
