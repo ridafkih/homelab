@@ -350,6 +350,7 @@ check "glitchtip domain" "$(svc_env glitchtip GLITCHTIP_DOMAIN)" https://errors.
 check "glitchtip keeps registration closed" "$(svc_env glitchtip ENABLE_USER_REGISTRATION)" false
 if q '.services.glitchtip.environment | tostring' | grep -qi 's3'; then fail "glitchtip still points at S3 storage"; else pass; fi
 check "cloudflared reads the tunnel token template" "$(q '.services.cloudflared.environment | has("TUNNEL_TOKEN")')" true
+check "cloudflared runs the tunnel post-quantum" "$(q '.services.cloudflared.environment.TUNNEL_POST_QUANTUM')" true
 cloudflared_command=$(q '.services.cloudflared.command // [] | join(" ")')
 check_match "cloudflared never self-updates" "$cloudflared_command" '(^| )--no-autoupdate( |$)'
 check_match "cloudflared runs the tunnel" "$cloudflared_command" '(^| )run$'
@@ -455,6 +456,7 @@ if rehearsal --profile '*' config --format json > "$scratch/rehearsal.json" 2> "
     check_match "$service is a quick tunnel to $target" "$command_line" "--url $target(:[0-9]+)?( |$)"
     if printf '%s' "$command_line" | grep -qi 'host-header'; then fail "$service sets a host header"; else pass; fi
     check "$service runs the pinned cloudflared" "$(r --arg s "$service" '.services[$s].image')" "$cloudflared_image"
+    check "$service runs post-quantum" "$(r --arg s "$service" '.services[$s].environment.TUNNEL_POST_QUANTUM')" true
     check "$service starts without the stack" "$(r --arg s "$service" '.services[$s].depends_on // {} | keys | map(select(. != "whoami")) | join(" ")')" ""
   done
 else
