@@ -11,6 +11,7 @@ let
   ];
   outsideTheSandbox = [
     "ci-workflow-lint.sh"
+    "compose-coop.sh"
     "secrets-age-keys.sh"
     "secrets-repo.sh"
     "secrets-values.sh"
