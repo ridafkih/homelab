@@ -436,8 +436,16 @@ quick_tunnel_origin() {
   local since=$1 origin=
   for _ in $(seq 90); do
     origin=$(docker logs --since "$since" "$(service_container cloudflared)" 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | grep -v '^https://api\.' | tail -n 1 || true)
-    [ -z "$origin" ] || { printf '%s\n' "$origin"; return 0; }
+    [ -z "$origin" ] || { await_public_dns "${origin#https://}" && printf '%s\n' "$origin"; return; }
     sleep 1
+  done
+  return 1
+}
+await_public_dns() {
+  local host=$1
+  for _ in $(seq 90); do
+    curl -fsS --max-time 10 -H 'accept: application/dns-json' "https://1.1.1.1/dns-query?name=$host&type=A" 2>/dev/null | grep -q '"Answer"' && return 0
+    sleep 2
   done
   return 1
 }
