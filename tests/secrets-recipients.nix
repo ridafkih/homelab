@@ -60,6 +60,8 @@ pkgs.runCommand "secrets-recipients"
     production_rule=$(recipients_of '^secrets/homelab\.yaml$')
     production_count=$(echo "$production_rule" | tr ',' '\n' | grep -c '^age1' || true)
     [ "$production_count" = 2 ] || { echo "the homelab.yaml rule must name exactly the host and admin recipients, found $production_count"; exit 1; }
+    classical_count=$(echo "$production_rule" | tr ',' '\n' | grep -vc '^age1pq1' || true)
+    [ "$classical_count" = 0 ] || { echo "the homelab.yaml rule must name only post-quantum (age1pq1) recipients, found $classical_count classical"; exit 1; }
     if echo "$production_rule" | grep -qF "$test_recipient"; then
       echo "the homelab.yaml rule names the test recipient"
       exit 1

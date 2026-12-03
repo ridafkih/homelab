@@ -70,7 +70,7 @@ Images are pinned by digest.
 
 ## Secrets
 
-Secrets live in `secrets/homelab.yaml`, encrypted with sops to two age keys: the host's (`/var/lib/sops-nix/key.txt` on the box) and an admin key. Both private keys are kept in 1Password. Nothing secret is ever committed in plaintext. sops-nix decrypts them at boot, and `secrets/keys.tsv` says which env file under `/run/secrets/rendered` each one lands in. To edit:
+Secrets live in `secrets/homelab.yaml`, encrypted with sops to two post-quantum age keys (`age-keygen -pq`, ML-KEM-768 + X25519): the host's (`/var/lib/sops-nix/key.txt` on the box) and an admin key. Both private keys are kept in 1Password. Nothing secret is ever committed in plaintext. sops-nix decrypts them at boot, and `secrets/keys.tsv` says which env file under `/run/secrets/rendered` each one lands in. To edit:
 
 ```bash
 sops secrets/homelab.yaml
