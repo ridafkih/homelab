@@ -1,0 +1,8 @@
+ingress:
+  - hostname: coop.dev
+    service: http://plane:4100
+  - hostname: docs.coop.dev
+    service: http://docs:8080
+  - hostname: www.coop.dev
+    service: http://docs:8080
+  - service: http_status:404
