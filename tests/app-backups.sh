@@ -895,8 +895,8 @@ fixture_sql() {
 }
 
 start_fixture_projects() {
-  cleanups+=("fixture_compose voke down -v --remove-orphans")
-  cleanups+=("fixture_compose coop down -v --remove-orphans")
+  cleanups+=("fixture_compose voke --profile '*' down -v --remove-orphans")
+  cleanups+=("fixture_compose coop --profile '*' down -v --remove-orphans")
   fixture_compose voke up -d --wait postgres >/dev/null 2>&1 || { echo "setup: fixture voke postgres did not start" >&2; exit 2; }
   fixture_compose coop up -d --wait postgres >/dev/null 2>&1 || { echo "setup: fixture coop postgres did not start" >&2; exit 2; }
   fixture_sql voke "
