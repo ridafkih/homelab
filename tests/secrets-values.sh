@@ -66,14 +66,16 @@ actual_empty=$(decrypted | jq -r '[paths(scalars) as $p | select(getpath($p) == 
 extra_empty=$(LC_ALL=C comm -13 <(echo "$expected_empty") <(echo "$actual_empty") | grep . || true)
 [ -z "$extra_empty" ] && pass || fail "empty values not allowed by secrets/keys.tsv: $(echo "$extra_empty" | tr "\n" " ")"
 
-bad_shape=$(decrypted | jq -r '([39] | implode) as $quote | [paths(scalars) as $p | getpath($p) as $v | select(($v | type) != "string" or ($v | contains($quote)) or ($v | contains("\n"))) | $p | map(tostring) | join("/")] | .[]')
-[ -z "$bad_shape" ] && pass || fail "values that are not strings or hold a single quote or newline (0002): $(echo "$bad_shape" | tr "\n" " ")"
+file_rows=$(awk -F'\t' '$1 == "-" { print $3 }' "$table" | LC_ALL=C sort -u | tr '\n' ' ')
+bad_shape=$(decrypted | jq -r --arg files "$file_rows" '([39] | implode) as $quote | ($files | split(" ")) as $file_names | [paths(scalars) as $p | getpath($p) as $v | ($p | map(tostring) | join("/")) as $name | select(($v | type) != "string" or (($file_names | index($name)) == null and (($v | contains($quote)) or ($v | contains("\n"))))) | $name] | .[]')
+[ -z "$bad_shape" ] && pass || fail "values that are not strings, or outside a file row hold a single quote or newline (0002, 0670): $(echo "$bad_shape" | tr "\n" " ")"
 
 leak_patterns() {
   decrypted | jq -r --arg skip "$non_credential_names" '
     ($skip | split(" ")) as $skipped
     | [paths(scalars) as $p | {name: ($p | map(tostring) | join("/")), value: getpath($p)}]
-    | .[] | select(.value != "" and (.name as $n | $skipped | index($n) | not)) | .value'
+    | .[] | select(.value != "" and (.name as $n | $skipped | index($n) | not)) | .value
+    | split("\n") | .[] | select(. != "" and (startswith("-----") | not))'
 }
 
 tree_hits=$({ git grep -F -l -f <(leak_patterns) -- . ':!secrets/homelab.yaml' 2> /dev/null || true; } | wc -l | tr -d ' ')
