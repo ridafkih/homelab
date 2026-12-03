@@ -196,6 +196,7 @@ static_checks() {
   qcheck "cloudflared runs a named tunnel from /etc/cloudflared/config.yaml" \
     '.services.cloudflared.command | join(" ") | test("(^| )tunnel ") and test("--no-autoupdate") and test("--config /etc/cloudflared/config.yaml") and test(" run$") and (test("--url") | not)'
   qcheck "cloudflared reads TUNNEL_TOKEN from coop-tunnel.env" '.services.cloudflared.environment | has("TUNNEL_TOKEN")'
+  qcheck "cloudflared runs the tunnel post-quantum over QUIC" '.services.cloudflared.environment.TUNNEL_POST_QUANTUM == "true" and (.services.cloudflared.command | join(" ") | test("--protocol (http2|auto)") | not)'
   qcheck "cloudflared mounts apps/coop/cloudflared.yaml read-only" \
     '[.services.cloudflared.volumes[] | select(.target == "/etc/cloudflared/config.yaml" and .source == $file and .read_only == true)] | length == 1' --arg file "$app/cloudflared.yaml"
 
@@ -282,6 +283,7 @@ rehearsal_static_checks() {
   jq -e --arg f "$fixtures/install" '[.services.plane.volumes[] | select(.source == $f and .target == "/app/install" and .read_only == true)] | length == 1' "$merged" >/dev/null 2>&1 \
     && pass || fail "rehearsal: the fixture bundle is mounted read-only over /app/install"
   m "cloudflared runs a quick tunnel to http://plane:4100" '.services.cloudflared.command | join(" ") | test("--url http://plane:4100")'
+  m "the quick tunnel runs post-quantum over QUIC" '.services.cloudflared.environment.TUNNEL_POST_QUANTUM == "true" and (.services.cloudflared.command | join(" ") | test("--protocol (http2|auto)") | not)'
   m "postgres and cloudflared keep the production images" "$(printf '.services.postgres.image == %s and .services.cloudflared.image == %s' "$(jq '.services.postgres.image' "$work/base.json")" "$(jq '.services.cloudflared.image' "$work/base.json")")"
 }
 

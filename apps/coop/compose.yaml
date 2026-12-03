@@ -109,9 +109,11 @@ services:
   cloudflared:
     <<: *service
     image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
-    command: [tunnel, --no-autoupdate, --protocol, http2, --metrics, 0.0.0.0:20241, --config, /etc/cloudflared/config.yaml, run]
+    command: [tunnel, --no-autoupdate, --protocol, quic, --metrics, 0.0.0.0:20241, --config, /etc/cloudflared/config.yaml, run]
     read_only: true
     dns: [1.1.1.1, 1.0.0.1]
+    environment:
+      TUNNEL_POST_QUANTUM: "true"
     env_file:
       - ${HOMELAB_SECRETS_DIR:?}/coop-tunnel.env
     volumes:
