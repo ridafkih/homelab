@@ -15,6 +15,8 @@ let
   templateRows = builtins.filter (row: row.template != "-") table;
   templateNames = lib.unique (map (row: row.template) templateRows);
   secretNames = lib.unique (map (row: row.secret) table);
+  containerReadable = [ "coop/COOP_GITHUB_APP_JSON" "coop/COOP_GATEWAY_HOST_KEY" "coop/COOP_GATEWAY_SERVICE_KEY" ];
+  readableByContainer = { owner = null; uid = 1000; group = null; gid = 1000; };
 
   renderLine = row: "${row.envKey}='${config.sops.placeholder.${row.secret}}'\n";
   renderTemplate = name:
@@ -57,7 +59,7 @@ in
         sshKeyPaths = [ ];
       };
       gnupg.sshKeyPaths = [ ];
-      secrets = lib.genAttrs secretNames (_: { });
+      secrets = lib.genAttrs secretNames (name: lib.optionalAttrs (builtins.elem name containerReadable) readableByContainer);
       templates = lib.genAttrs templateNames (name: {
         content = renderTemplate name;
         mode = "0400";
