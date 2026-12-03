@@ -40,7 +40,7 @@ grep -qxF "$admin_title" <<< "$titles" || fail "1Password item missing: $admin_t
 
 recipient_from_item() {
   op item get "$1" --vault "$vault" --format json --reveal \
-    | jq -r '[.fields[]?.value // empty | scan("AGE-SECRET-KEY-1[0-9A-Z]+")] | unique | if length == 1 then .[0] else error("expected one identity") end' \
+    | jq -r '[.fields[]?.value // empty | scan("AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]+")] | unique | if length == 1 then .[0] else error("expected one identity") end' \
     | age-keygen -y 2>/dev/null
 }
 
@@ -53,7 +53,7 @@ if test -d "$admin_dir"; then
 fi
 
 test_recipient=$(age-keygen -y secrets/test-age.key 2>/dev/null || fail "missing or unreadable secrets/test-age.key")
-sops_recipients=$(grep -oE 'age1[0-9a-z]{58}' .sops.yaml | sort -u | grep -vxF "$test_recipient" || true)
+sops_recipients=$(grep -oE 'age1[0-9a-z]{58,}' .sops.yaml | sort -u | grep -vxF "$test_recipient" || true)
 [ "$(wc -l <<< "$sops_recipients" | tr -d ' ')" = 2 ] || fail ".sops.yaml must name exactly two production recipients"
 
 if test -f "$admin_file"; then

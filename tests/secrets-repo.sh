@@ -13,7 +13,7 @@ fail() {
   failures=$((failures + 1))
 }
 
-identity_pattern='AGE-SECRET-KEY-1[0-9A-Z]{50,}'
+identity_pattern='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}'
 holders=$(git grep -lE "$identity_pattern" HEAD -- . | sed 's/^HEAD://' || true)
 [ "$holders" = "secrets/test-age.key" ] || fail "age identities must be only in secrets/test-age.key, found in: [$holders]"
 
@@ -64,7 +64,7 @@ grep -Eq '(^|/)\.env(\..*)?$|(^|/)\.envrc$|\.before-|\.bak$|\.qcow2$|(^|/)result
   && fail "env files, hand backups, disk images or build outputs are tracked"
 grep -q 'machine-id$' <<< "$tracked" && fail "a machine-id is tracked"
 
-age_identity='AGE-SECRET-KEY-1[A-Z0-9]{50,}'
+age_identity='AGE-SECRET-KEY-(PQ-)?1[A-Z0-9]{50,}'
 identity_paths=$(git log --format= --name-only -E -G"$age_identity" HEAD | sed '/^$/d' | sort -u | tr '\n' ' ' | sed 's/ $//')
 [ "$identity_paths" = "secrets/test-age.key" ] || fail "age identities in history must live only in secrets/test-age.key, found in: [$identity_paths]"
 distinct_identities=$(git log -p --format= HEAD | grep -oE "$age_identity" | sort -u | wc -l | tr -d ' ')
