@@ -9,6 +9,7 @@ let
     "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJbeujtDnc9lSolFiJ4qeXL9RLNz/yVKd1MaQuuxJmUJAAAABHNzaDo="
     "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIJQal5s00FOrB3fzVmBdTJVLe54VNpjMsveD/YYsi4VqAAAABHNzaDo="
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA5LPsxu3CaoQy8pV9oRXjRpqXNTUdEksM6sqZiTdG6U"
+    "from=\"100.64.0.0/10,fd7a:115c:a1e0::/48\",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArmzQmAOOlvpYc9vos/SHhuMZ6M1RX8NdegCQWD3j4q metaharness-machines"
   ];
 
   withUnfreeAllow = names: host.extendModules {
