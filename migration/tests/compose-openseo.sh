@@ -17,7 +17,7 @@ compose_file=apps/openseo/compose.yaml
 committed_env=apps/openseo/openseo.env
 keys=secrets/keys.tsv
 
-openseo_image=ghcr.io/every-app/open-seo-standalone:0.1.19@sha256:6e774cc3acb679d9aa7303a1c1851267312e828bbb5c0208dbafdcca2ba7337e
+openseo_image=ghcr.io/every-app/open-seo-standalone:0.1.36@sha256:beda3c212c50adf4774a2be4616ca49d54fb2f2526acc99ef422efe49cb65c0c
 storage_image=rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b
 web_image=nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
 
