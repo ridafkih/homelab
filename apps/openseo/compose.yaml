@@ -1,6 +1,6 @@
 name: openseo
 x-app: &app
-  image: ghcr.io/every-app/open-seo-standalone:0.1.19@sha256:6e774cc3acb679d9aa7303a1c1851267312e828bbb5c0208dbafdcca2ba7337e
+  image: ghcr.io/every-app/open-seo-standalone:0.1.36@sha256:beda3c212c50adf4774a2be4616ca49d54fb2f2526acc99ef422efe49cb65c0c
 x-storage: &storage
   CELLD_BUCKET: openseo
   S3_ENDPOINT: http://storage:9000
