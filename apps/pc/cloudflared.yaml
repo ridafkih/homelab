@@ -1,0 +1,4 @@
+ingress:
+  - hostname: pc.rida.sh
+    service: http://server:3001
+  - service: http_status:404

@@ -1,0 +1,68 @@
+name: pc
+x-service: &service
+  networks: [pc]
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+services:
+  postgres:
+    <<: *service
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_DB: pc
+      POSTGRES_USER: pc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: [postgres:/var/lib/postgresql]
+    stop_grace_period: 60s
+    healthcheck:
+      test: [CMD, pg_isready, -U, pc, -d, pc]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  server:
+    <<: *service
+    image: pc:deployed
+    pull_policy: never
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 1g
+    environment:
+      DATABASE_URL: postgres://pc:${POSTGRES_PASSWORD:?}@postgres:5432/pc
+      PUBLIC_ORIGIN: https://pc.rida.sh
+      PORT: "3001"
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3001/api/auth/status"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+  cloudflared:
+    <<: *service
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    command: [tunnel, --no-autoupdate, --protocol, http2, --metrics, 127.0.0.1:20241, --config, /etc/cloudflared/config.yaml, run]
+    read_only: true
+    dns: [1.1.1.1, 1.0.0.1]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?}
+    volumes:
+      - type: bind
+        source: ./cloudflared.yaml
+        target: /etc/cloudflared/config.yaml
+        read_only: true
+        bind: { create_host_path: false }
+    healthcheck:
+      test: [CMD, cloudflared, tunnel, --metrics, 127.0.0.1:20241, ready]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+networks:
+  pc:
+    driver: bridge
+
+volumes:
+  postgres:

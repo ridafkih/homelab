@@ -21,6 +21,7 @@ NixOS runs the host: networking, Tailscale, the NVIDIA driver, storage, backups,
 - `ridash`: the Cloudflare tunnel for `rida.sh`
 - `openseo`: OpenSEO, as its own Compose project
 - `windows`: a Windows 11 VM, as its own Compose project
+- `pc`: [pc.rida.sh](https://pc.rida.sh), its Postgres and its own Cloudflare tunnel, as its own Compose project
 
 ## Layout
 
@@ -56,7 +57,7 @@ sudo docker restart jellyfin
 journalctl -u homelab-compose
 ```
 
-Images are pinned by digest.
+Images are pinned by digest, except `pc:deployed`, which `scripts/build-image.sh` in the pc repo builds on the box. After building it, run `sudo systemctl reload pc`. The database password and tunnel token are in `/var/lib/pc/pc.env`, readable only by root and not in this repo.
 
 ## Tests
 
@@ -100,7 +101,7 @@ Restoring files, Seafile and the databases is in [docs/restore.md](./docs/restor
 
 The whole box, host and containers, goes out through Mullvad via a Tailscale exit node. `mullvad-exit` checks every minute that the exit node is a Mullvad relay in the most preferred location that has one online, and moves to it if it isn't (or clears the exit node when no Mullvad relay is online), so a tailnet machine that advertises itself as an exit node can never carry the box's traffic. The locations are `homelab.egress.mullvadExitPreferences` in `hosts/homelab/default.nix`, in order: Vancouver, Seattle, anywhere in Canada, anywhere in the USA. With none of them online it takes Tailscale's suggestion or the highest-priority Mullvad relay. The egress policy is a kill switch: if Tailscale or the exit node is down, traffic fails closed instead of leaking to the ISP. LAN and Docker traffic stay local.
 
-There is one exception: the two Cloudflare tunnels (Authentik and `rida.sh`) connect straight to Cloudflare's tunnel edge, because Cloudflare refuses tunnel connections from Mullvad's relays. Only Cloudflare's published tunnel-edge prefixes skip Mullvad, and Cloudflare already knows the box from the tunnel tokens.
+There is one exception: the Cloudflare tunnels (Authentik, `rida.sh` and `pc.rida.sh`) connect straight to Cloudflare's tunnel edge, because Cloudflare refuses tunnel connections from Mullvad's relays. Only Cloudflare's published tunnel-edge prefixes skip Mullvad, and Cloudflare already knows the box from the tunnel tokens.
 
 ## Not carried over
 
