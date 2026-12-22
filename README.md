@@ -57,7 +57,7 @@ sudo docker restart jellyfin
 journalctl -u homelab-compose
 ```
 
-Images are pinned by digest, except `pc:deployed`, which `scripts/build-image.sh` in the pc repo builds on the box. After building it, run `sudo systemctl reload pc`. The database password and tunnel token are in `/var/lib/pc/pc.env`, readable only by root and not in this repo.
+Images are pinned by digest, except `pc:deployed`, which the image build script in the pc repo builds on the box. After building it, run `sudo systemctl reload pc`. The database password and tunnel token are in `/var/lib/pc/pc.env`, readable only by root and not in this repo.
 
 ## Tests
 
