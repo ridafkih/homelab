@@ -215,6 +215,20 @@
         }
     }
 
+    @wishlist host wishlist.{env.DOMAIN}
+    handle @wishlist {
+        @outside_tailnet not remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48
+        handle @outside_tailnet {
+            abort
+        }
+
+        handle {
+            root * /srv/wishlist
+            header Cache-Control no-cache
+            file_server
+        }
+    }
+
     @windows host windows.{env.DOMAIN}
     handle @windows {
         handle {
